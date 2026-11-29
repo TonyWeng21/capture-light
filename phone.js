@@ -45,6 +45,7 @@ function setup() {
   // 介紹頁只顯示觀測點名稱，不顯示開口標籤（開口仍會記錄在資料裡）
   document.getElementById('openingLabel').style.display = 'none';
   if (TEST_MODE) document.getElementById('testNote').style.display = 'block';
+  if (!CONFIG.PORTRAIT_ONLY) document.getElementById('portraitTip').style.display = 'none';
 
   // 姿勢選項
   const box = document.getElementById('choices');
@@ -281,9 +282,23 @@ function sourceRect() {
   return { sx: (vw - sw) / 2, sy: (vh - sh) / 2, sw, sh };
 }
 
+// 手機是否被橫拿：網頁轉成橫向，或螢幕鎖定直向但感測到橫拿
+function isHeldLandscape(dir) {
+  const a = screenAngle();
+  return a === 90 || a === 270 || (dir && dir.holdAngle !== 0);
+}
+
+function updateRotateHint(dir) {
+  const block = !!CONFIG.PORTRAIT_ONLY && isHeldLandscape(dir);
+  document.getElementById('rotateHint').classList.toggle('on', block);
+  document.getElementById('shutter').disabled = block;
+  return block;
+}
+
 function draw() {
   background(0);
   if (!camReady || !videoEl.videoWidth) return;
+  updateRotateHint(cameraDirection());
 
   const area = previewArea();
   const src = sourceRect();
@@ -324,6 +339,7 @@ function draw() {
 // ---------------------------------------------------------------
 function takePhoto() {
   if (busy || !camReady) return;
+  if (updateRotateHint(cameraDirection())) return;     // 只允許直拿時，橫拿不能拍
   busy = true;
   flashUntil = millis() + 250;
 

@@ -23,7 +23,10 @@ const CONFIG = {
   ASK_POSTURE: true,
   POSTURES: ['站', '坐', '蹲', '靠著', '其他'],
 
-  // ⑤ 上傳照片的長邊像素與壓縮品質（太大在戶外 4G 會傳很久）
+  // ⑤ 只允許直拿拍攝（true）；改成 false 就可以橫拿
+  PORTRAIT_ONLY: true,
+
+  // ⑥ 上傳照片的長邊像素與壓縮品質（太大在戶外 4G 會傳很久）
   MAX_SIDE: 1600,
   JPEG_QUALITY: 0.82,
 };

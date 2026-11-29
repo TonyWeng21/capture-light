@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#000000">
+  <!-- 「加入主畫面」後以全螢幕開啟，沒有 Safari 的網址列與分頁列 -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Capture Light">
+  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>Capture Light｜觀測點</title>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
   <script src="config.js"></script>
@@ -26,6 +33,15 @@
       font-size: 17px; font-weight: 600; background: #1d1d1b; color: #f4f1ea; }
     .btn.ghost { background: transparent; color: #1d1d1b; border: 1px solid #1d1d1b; }
     .small { font-size: 12.5px; color: #6f6a60; }
+    .portraitTip { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+
+    /* 橫拿時的提示 */
+    #rotateHint { position: fixed; inset: 0; z-index: 15; display: none; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px; background: rgba(0,0,0,.78);
+      font-size: 18px; font-weight: 600; text-align: center; }
+    #rotateHint.on { display: flex; }
+    #rotateHint svg { animation: turn 1.6s ease-in-out infinite; }
+    @keyframes turn { 0%, 25% { transform: rotate(-90deg); } 60%, 100% { transform: rotate(0deg); } }
     .testmode { background: #ffe9a8; color: #5a4600; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; margin-bottom: 16px; display: none; }
 
     /* 相機頁（直拿：快門在下；橫拿：快門在右） */
@@ -86,7 +102,11 @@
       <div class="tag">CAPTURE LIGHT · 淡江建築 大四設計</div>
       <h1>你會把鏡頭<br>對準哪裡？</h1>
       <p>你現在在 <span class="chip" id="pointLabel">A</span><span class="chip" id="openingLabel"></span></p>
-      <p>請透過眼前這個開口，用手機拍下<strong>你最想拍的一個畫面</strong>。不用刻意，也沒有標準答案。</p>
+      <p>請透過眼前這個開口，用手機拍下<strong>你最想拍的一個畫面</strong>。</p>
+      <p class="portraitTip" id="portraitTip">
+        <svg width="16" height="22" viewBox="0 0 16 22" aria-hidden="true"><rect x="1" y="1" width="14" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><line x1="6" y1="17.5" x2="10" y2="17.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        請直拿手機拍攝
+      </p>
       <button class="btn" id="btnStart">開始</button>
     </div>
   </section>
@@ -113,6 +133,10 @@
     <div id="cameraView"></div>
     <div id="hud"></div>
     <div id="zoom"></div>
+    <div id="rotateHint">
+      <svg width="44" height="64" viewBox="0 0 16 22" aria-hidden="true"><rect x="1" y="1" width="14" height="20" rx="3" fill="none" stroke="#fff" stroke-width="1.5"/><line x1="6" y1="17.5" x2="10" y2="17.5" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>
+      請把手機轉成直的<br>再拍攝
+    </div>
     <div id="bar">
       <button id="shutter" aria-label="拍照"></button>
       <div id="count"></div>

@@ -58,6 +58,7 @@
           <div class="sub">${info.label || ''}${info.heightCm ? '・離地 ' + info.heightCm + ' cm' : ''}</div>
           <div class="qr"></div>
           <div class="hint">掃描後，拍下你最想拍的畫面</div>
+          ${CONFIG.PORTRAIT_ONLY ? '<div class="hint"><b>請直拿手機拍攝</b></div>' : ''}
           <div class="url">${url}</div>`;
         grid.appendChild(card);
         new QRCode(card.querySelector('.qr'), { text: url, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
