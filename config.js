@@ -4,7 +4,7 @@
 const CONFIG = {
   // ① Google Apps Script 部署後拿到的網址（.../exec 結尾）
   //    還沒設定時，網頁會進入「測試模式」：可以拍照，但不會上傳
-  ENDPOINT: '',
+  ENDPOINT: 'https://script.google.com/macros/s/AKfycbwfUl04h0e0f2T5WfjYGYvi8tH5UjJuQuHcZwtn6gs9KxXKNI_TZ7QXGoRZA989RCiI/exec',
 
   // ② 觀測點名稱（QR code 網址的 ?p=）
   POINTS: {
