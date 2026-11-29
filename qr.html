@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Capture Light｜列印 QR code</title>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="config.js"></script>
+  <style>
+    body { margin: 0; padding: 24px; font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: #1d1d1b; background: #f4f1ea; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 20px; font-size: 14px; }
+    input { padding: 8px 10px; border: 1px solid #aaa; border-radius: 8px; font-size: 14px; }
+    button { padding: 9px 14px; border: 0; border-radius: 8px; background: #1d1d1b; color: #fff; font-size: 14px; }
+    .note { font-size: 12.5px; color: #6f6a60; margin: -8px 0 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
+    .card { background: #fff; border-radius: 14px; padding: 20px; text-align: center; break-inside: avoid; }
+    .card .tag { font-size: 11px; letter-spacing: .18em; color: #8a8478; }
+    .card h2 { margin: 6px 0 2px; font-size: 22px; }
+    .card .sub { font-size: 13px; color: #555; margin-bottom: 12px; }
+    .card .qr { display: inline-block; padding: 8px; background: #fff; }
+    .card .hint { font-size: 13px; margin-top: 10px; }
+    .card .url { font-size: 9.5px; color: #888; word-break: break-all; margin-top: 6px; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .controls, .note { display: none; }
+      .card { border: 1px solid #ddd; }
+    }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    網頁網址 <input id="base" size="46">
+    觀測點 <input id="point" value="A" size="4">
+    <button id="make">產生</button>
+    <button onclick="window.print()">列印</button>
+  </div>
+  <p class="note">網頁網址預設就是這個網站本身，通常不用改。開口的名稱與高度在 config.js 裡設定。</p>
+  <div class="grid" id="grid"></div>
+
+  <script>
+    const baseInput = document.getElementById('base');
+    baseInput.value = location.origin + location.pathname.replace(/qr\.html$/, '');
+
+    function make() {
+      const base = baseInput.value.trim().replace(/\?.*$/, '');
+      const point = document.getElementById('point').value.trim() || 'A';
+      const grid = document.getElementById('grid');
+      grid.innerHTML = '';
+      const openings = Object.entries(CONFIG.OPENINGS || {});
+      const list = openings.length ? openings : [['', { label: '', heightCm: null }]];
+      for (const [key, info] of list) {
+        const url = `${base}?p=${encodeURIComponent(point)}${key ? '&o=' + encodeURIComponent(key) : ''}`;
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+          <div class="tag">CAPTURE LIGHT</div>
+          <h2>${(CONFIG.POINTS && CONFIG.POINTS[point]) || '觀測點 ' + point}</h2>
+          <div class="sub">${info.label || ''}${info.heightCm ? '・離地 ' + info.heightCm + ' cm' : ''}</div>
+          <div class="qr"></div>
+          <div class="hint">掃描後，拍下你最想拍的畫面</div>
+          <div class="url">${url}</div>`;
+        grid.appendChild(card);
+        new QRCode(card.querySelector('.qr'), { text: url, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
+      }
+    }
+    document.getElementById('make').onclick = make;
+    make();
+  </script>
+</body>
+</html>
