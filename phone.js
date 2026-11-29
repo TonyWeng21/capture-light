@@ -2,9 +2,11 @@
 // Capture Light 手機拍照網頁（p5.js，雲端版）
 //   QR code 網址：https://<你的網址>/?p=A&o=1
 //     p = 觀測點、o = 裝置上的開口（見 config.js）
-//   流程：介紹 → 同意 → 相機 → 按快門（同時記錄方向、仰角）
+//   流程：介紹 → 同意 → 相機 → 按快門（同時記錄方向、仰角、縮放）
 //        → 姿勢自評（可略過）→ 上傳到 Google 試算表＋雲端硬碟
-//   沒有網路時：先存在手機裡，下次有網路或再拍一張時自動補傳
+//   ・直拿、橫拿都可以；鎖定直向時橫拿，照片也會自動轉正
+//   ・兩指縮放或點 1× 2× 3×；畫面上看到的範圍＝存下來的照片
+//   ・沒有網路時先存在手機，下次有網路或再拍一張時自動補傳
 // =============================================================
 const params = new URLSearchParams(location.search);
 const POINT = (params.get('p') || 'A').slice(0, 20);
@@ -14,13 +16,20 @@ const TEST_MODE = !CONFIG.ENDPOINT || !/^https:\/\/script\.google\.com\//.test(C
 const SESSION = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
   : String(Date.now()) + Math.random().toString(16).slice(2);
 const QUEUE_KEY = 'cl_upload_queue';
+const ZOOM_PRESETS = [1, 2, 3];
+const MAX_ZOOM = 5;
 
 let videoEl = null;
+let track = null;
+let hwZoom = null;           // 鏡頭本身支援的光學／硬體縮放 {min, max}（Android 常有，iPhone 通常沒有）
+let zoom = 1;                // 使用者看到的倍率
+let lastHwApply = 0;
 let camReady = false;
 let busy = false;
 let shots = 0;
 let flashUntil = 0;
-let pending = null;            // 已按快門、等待姿勢自評的那一筆
+let pending = null;
+let pinch = null;
 
 // 方向感測的最新數值
 const ori = { alpha: null, beta: null, gamma: null, absolute: false, compass: null, compassAcc: null, t: 0 };
@@ -33,8 +42,8 @@ function setup() {
   noLoop();
 
   document.getElementById('pointLabel').textContent = (CONFIG.POINTS && CONFIG.POINTS[POINT]) || `觀測點 ${POINT}`;
-  const ol = document.getElementById('openingLabel');
-  if (OPENING_INFO) ol.textContent = OPENING_INFO.label; else ol.style.display = 'none';
+  // 介紹頁只顯示觀測點名稱，不顯示開口標籤（開口仍會記錄在資料裡）
+  document.getElementById('openingLabel').style.display = 'none';
   if (TEST_MODE) document.getElementById('testNote').style.display = 'block';
 
   // 姿勢選項
@@ -45,6 +54,21 @@ function setup() {
     b.addEventListener('click', () => finishShot(label));
     box.appendChild(b);
   }
+
+  // 縮放按鈕
+  const zb = document.getElementById('zoom');
+  for (const z of ZOOM_PRESETS) {
+    const b = document.createElement('button');
+    b.dataset.z = z;
+    b.addEventListener('click', () => setZoom(z));
+    zb.appendChild(b);
+  }
+  updateZoomButtons();
+
+  // 兩指縮放
+  c.elt.addEventListener('touchstart', onTouchStart, { passive: false });
+  c.elt.addEventListener('touchmove', onTouchMove, { passive: false });
+  c.elt.addEventListener('touchend', () => { pinch = null; });
 
   // 用原生 click：iPhone 只在 click 裡允許要求權限
   document.getElementById('btnStart').addEventListener('click', () => show('consent'));
@@ -76,7 +100,6 @@ function toast(msg, ms = 1800) {
 // 權限：方向感測 + 相機
 // ---------------------------------------------------------------
 async function startCamera() {
-  // 1. 方向權限（iPhone 必須由使用者點擊觸發）
   try {
     if (typeof DeviceOrientationEvent !== 'undefined' &&
         typeof DeviceOrientationEvent.requestPermission === 'function') {
@@ -85,18 +108,22 @@ async function startCamera() {
     }
   } catch (e) { console.warn(e); }
 
-  // Android：deviceorientationabsolute 以北為準；iPhone：webkitCompassHeading
   if ('ondeviceorientationabsolute' in window) {
     window.addEventListener('deviceorientationabsolute', (e) => onOrientation(e, true));
   }
   window.addEventListener('deviceorientation', (e) => onOrientation(e, !!e.absolute));
 
-  // 2. 相機（後鏡頭）
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } },
     });
+    track = stream.getVideoTracks()[0];
+    try {
+      const cap = track.getCapabilities ? track.getCapabilities() : {};
+      if (cap.zoom && cap.zoom.max > cap.zoom.min) hwZoom = { min: cap.zoom.min, max: cap.zoom.max };
+    } catch (e) { /* 不支援 */ }
+
     videoEl = document.createElement('video');
     videoEl.setAttribute('playsinline', '');
     videoEl.muted = true;
@@ -114,7 +141,7 @@ async function startCamera() {
 
 function onOrientation(e, isAbsolute) {
   if (e.beta == null) return;
-  if (ori.absolute && !isAbsolute && e.webkitCompassHeading == null) return;   // 不讓相對值蓋掉絕對值
+  if (ori.absolute && !isAbsolute && e.webkitCompassHeading == null) return;
   ori.alpha = e.alpha;
   ori.beta = e.beta;
   ori.gamma = e.gamma;
@@ -126,93 +153,194 @@ function onOrientation(e, isAbsolute) {
   ori.t = Date.now();
 }
 
+function screenAngle() {
+  const a = (screen.orientation && typeof screen.orientation.angle === 'number')
+    ? screen.orientation.angle : (window.orientation || 0);
+  return ((a % 360) + 360) % 360;
+}
+
 // ---------------------------------------------------------------
 // 後鏡頭朝向
 //   heading   ：水平方向，北 = 0°、東 = 90°（順時針）
 //   elevation ：仰角，水平 = 0°、往上為正、往下為負
-//   roll      ：手機左右傾斜（原始 gamma）
+//   roll      ：畫面相對水平線的傾斜（右邊抬高為正），直拿、橫拿都適用
+//   holdAngle ：手機實際被拿成直的（0）或橫的（±90），用來把照片轉正
 // ---------------------------------------------------------------
 function cameraDirection() {
   const { alpha, beta, gamma, absolute, compass } = ori;
   const out = {
-    heading: null, elevation: null, roll: null, source: 'none',
+    heading: null, elevation: null, roll: null, holdAngle: 0, source: 'none',
     alpha, beta, gamma, absolute, compass, compassAccuracy: ori.compassAcc,
+    screenAngle: screenAngle(),
     sensorAgeMs: ori.t ? Date.now() - ori.t : null,
   };
   if (beta == null || gamma == null) return out;
 
   const d = Math.PI / 180;
   const b = beta * d, g = gamma * d;
-  // 後鏡頭方向 = 手機 -Z 軸在世界座標（東、北、上）中的方向
-  out.elevation = Math.asin(Math.max(-1, Math.min(1, -Math.cos(b) * Math.cos(g)))) / d;
-  out.roll = gamma;
+  const cB = Math.cos(b), sB = Math.sin(b), cG = Math.cos(g), sG = Math.sin(g);
+
+  // 仰角：後鏡頭（手機 -Z 軸）與水平面的夾角
+  out.elevation = Math.asin(Math.max(-1, Math.min(1, -cB * cG))) / d;
+
+  // 手機 X 軸（右）、Y 軸（上）在世界「向上」方向的分量
+  const xUp = -cB * sG, yUp = sB;
+  // 相對「螢幕」的傾斜：考慮網頁目前是直向還是橫向顯示
+  const t = out.screenAngle * d;
+  const upAlongScreenUp = Math.sin(t) * xUp + Math.cos(t) * yUp;
+  const upAlongScreenRight = Math.cos(t) * xUp - Math.sin(t) * yUp;
+  out.roll = Math.atan2(upAlongScreenRight, upAlongScreenUp) / d;
+  // 螢幕鎖定直向但手機橫拿時 → 照片要轉 ±90°
+  if (Math.abs(out.elevation) < 65) {
+    if (out.roll > 50 && out.roll < 130) out.holdAngle = 90;
+    else if (out.roll < -50 && out.roll > -130) out.holdAngle = -90;
+  }
 
   if (compass != null) {
-    out.heading = compass;                 // iPhone：系統已做傾斜補償的指南針
+    out.heading = compass;                 // iPhone：系統指南針
     out.source = 'ios-compass';
   } else if (absolute && alpha != null) {
     const a = alpha * d;
-    const vE = -(Math.cos(a) * Math.sin(g) + Math.sin(a) * Math.sin(b) * Math.cos(g));
-    const vN = -(Math.sin(a) * Math.sin(g) - Math.cos(a) * Math.sin(b) * Math.cos(g));
+    const vE = -(Math.cos(a) * sG + Math.sin(a) * sB * cG);
+    const vN = -(Math.sin(a) * sG - Math.cos(a) * sB * cG);
     out.heading = (Math.atan2(vE, vN) / d + 360) % 360;
     out.source = 'android-absolute';
   } else {
-    out.source = 'relative-only';          // 只有相對角度，無法對到北方
+    out.source = 'relative-only';
   }
   return out;
 }
 
 // ---------------------------------------------------------------
-// 畫面
+// 縮放
 // ---------------------------------------------------------------
+function setZoom(z) {
+  zoom = Math.max(1, Math.min(MAX_ZOOM, z));
+  updateZoomButtons();
+  applyHwZoom();
+}
+
+// 和 iPhone 相機一樣：目前所在的那一顆顯示實際倍率（例如 2.4×），並變黃
+function updateZoomButtons() {
+  let active = ZOOM_PRESETS[0];
+  for (const z of ZOOM_PRESETS) if (zoom >= z - 0.05) active = z;
+  for (const b of document.querySelectorAll('#zoom button')) {
+    const z = Number(b.dataset.z);
+    const on = z === active;
+    b.classList.toggle('on', on);
+    const v = Math.round(zoom * 10) / 10;
+    b.textContent = on ? `${v % 1 ? v.toFixed(1) : v}×` : `${z}×`;
+  }
+}
+
+// 鏡頭支援硬體縮放時用硬體縮放（畫質較好），否則用裁切
+function hwFactor() {
+  if (!hwZoom) return 1;
+  return Math.max(hwZoom.min, Math.min(hwZoom.max, zoom));
+}
+function digitalFactor() { return zoom / hwFactor(); }
+
+function applyHwZoom() {
+  if (!hwZoom || !track) return;
+  const now = Date.now();
+  if (now - lastHwApply < 80) return;
+  lastHwApply = now;
+  track.applyConstraints({ advanced: [{ zoom: hwFactor() }] }).catch(() => { hwZoom = null; });
+}
+
+function onTouchStart(e) {
+  if (e.touches.length === 2) {
+    e.preventDefault();
+    pinch = { d0: touchDist(e.touches), z0: zoom };
+  }
+}
+function onTouchMove(e) {
+  if (pinch && e.touches.length === 2) {
+    e.preventDefault();
+    setZoom(pinch.z0 * touchDist(e.touches) / pinch.d0);
+  }
+}
+function touchDist(t) {
+  return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+}
+
+// ---------------------------------------------------------------
+// 畫面：預覽範圍 = 存下來的照片範圍
+// ---------------------------------------------------------------
+function previewArea() {
+  const bar = document.getElementById('bar').getBoundingClientRect();
+  if (bar.left > 0) return { x: 0, y: 0, w: bar.left, h: height };     // 橫向：快門在右
+  return { x: 0, y: 0, w: width, h: bar.top };                         // 直向：快門在下
+}
+
+// 影像中要保留的範圍（數位縮放時裁中間）
+function sourceRect() {
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  const f = digitalFactor();
+  const sw = vw / f, sh = vh / f;
+  return { sx: (vw - sw) / 2, sy: (vh - sh) / 2, sw, sh };
+}
+
 function draw() {
   background(0);
   if (!camReady || !videoEl.videoWidth) return;
 
-  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
-  const s = Math.max(width / vw, height / vh);
-  const dw = vw * s, dh = vh * s;
-  drawingContext.drawImage(videoEl, (width - dw) / 2, (height - dh) / 2, dw, dh);
+  const area = previewArea();
+  const src = sourceRect();
+  const s = Math.min(area.w / src.sw, area.h / src.sh);
+  const dw = src.sw * s, dh = src.sh * s;
+  const dx = area.x + (area.w - dw) / 2, dy = area.y + (area.h - dh) / 2;
+  drawingContext.drawImage(videoEl, src.sx, src.sy, src.sw, src.sh, dx, dy, dw, dh);
 
-  // 水平參考線
+  // 水平參考線（對齊時變黃）
   const dir = cameraDirection();
-  if (dir.roll != null) {
+  if (dir.roll != null && Math.abs(dir.elevation) < 65) {
+    const r = dir.holdAngle ? dir.roll - dir.holdAngle : dir.roll;
     push();
-    translate(width / 2, height / 2 - 40);
-    rotate(radians(-dir.roll));
-    stroke(255, 255, 255, 120);
-    strokeWeight(1.5);
-    line(-60, 0, -18, 0);
-    line(18, 0, 60, 0);
+    translate(dx + dw / 2, dy + dh / 2);
+    rotate(radians(r));
+    const level = Math.abs(r) < 1.5;
+    stroke(level ? color(255, 214, 10) : color(255, 255, 255, 150));
+    strokeWeight(level ? 2.5 : 1.5);
+    line(-70, 0, -20, 0);
+    line(20, 0, 70, 0);
     pop();
   }
 
   if (millis() < flashUntil) {
     noStroke();
     fill(255, 255, 255, map(flashUntil - millis(), 0, 250, 0, 200));
-    rect(0, 0, width, height);
+    rect(dx, dy, dw, dh);
   }
 
   const h = dir.heading == null ? '—' : `${dir.heading.toFixed(0)}°`;
   const e = dir.elevation == null ? '—' : `${dir.elevation >= 0 ? '+' : ''}${dir.elevation.toFixed(0)}°`;
-  const where = OPENING_INFO ? `${POINT}・${OPENING_INFO.label}` : `觀測點 ${POINT}`;
+  const where = (CONFIG.POINTS && CONFIG.POINTS[POINT]) || `觀測點 ${POINT}`;
   document.getElementById('hud').textContent = `${where}　方向 ${h}　仰角 ${e}`;
 }
 
 // ---------------------------------------------------------------
-// 拍照：先把「按下那一瞬間」的畫面與方向存起來
+// 拍照：保存「按下那一瞬間」看到的畫面與方向
 // ---------------------------------------------------------------
 function takePhoto() {
   if (busy || !camReady) return;
   busy = true;
   flashUntil = millis() + 250;
 
-  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
-  const k = Math.min(1, CONFIG.MAX_SIDE / Math.max(vw, vh));
+  const src = sourceRect();
+  const dir = cameraDirection();
+  const k = Math.min(1, CONFIG.MAX_SIDE / Math.max(src.sw, src.sh));
+  const w = Math.round(src.sw * k), h = Math.round(src.sh * k);
+
+  // 螢幕鎖定直向但手機橫拿 → 轉正
+  const rot = dir.holdAngle;          // 0 / 90 / -90
   const cv = document.createElement('canvas');
-  cv.width = Math.round(vw * k);
-  cv.height = Math.round(vh * k);
-  cv.getContext('2d').drawImage(videoEl, 0, 0, cv.width, cv.height);
+  cv.width = rot ? h : w;
+  cv.height = rot ? w : h;
+  const ctx = cv.getContext('2d');
+  ctx.translate(cv.width / 2, cv.height / 2);
+  ctx.rotate(-rot * Math.PI / 180);
+  ctx.drawImage(videoEl, src.sx, src.sy, src.sw, src.sh, -w / 2, -h / 2, w, h);
 
   const now = new Date();
   const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 14);   // 20261129130512（UTC）
@@ -226,11 +354,14 @@ function takePhoto() {
     openingHeightCm: OPENING_INFO ? OPENING_INFO.heightCm : null,
     session: SESSION,
     shot: shots + 1,
-    orientation: cameraDirection(),
+    orientation: dir,
+    zoom: +zoom.toFixed(2),
+    zoomMode: hwZoom ? (digitalFactor() > 1.01 ? 'hardware+crop' : 'hardware') : (zoom > 1.01 ? 'crop' : 'none'),
+    photoOrientation: cv.width >= cv.height ? 'landscape' : 'portrait',
+    photoRotated: rot,
     screen: {
-      w: window.innerWidth, h: window.innerHeight,
-      angle: (screen.orientation && screen.orientation.angle) || window.orientation || 0,
-      videoW: vw, videoH: vh,
+      w: window.innerWidth, h: window.innerHeight, angle: screenAngle(),
+      videoW: videoEl.videoWidth, videoH: videoEl.videoHeight,
     },
     userAgent: navigator.userAgent,
     width: cv.width,
@@ -282,7 +413,6 @@ async function finishShot(posture) {
 
 async function upload(rec) {
   try {
-    // text/plain：Google Apps Script 不需要額外的跨網域設定
     const r = await fetch(CONFIG.ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -310,13 +440,13 @@ function enqueue(rec) {
   const q = readQueue();
   q.push(rec);
   while (q.length > 4) q.shift();
-  while (q.length && !writeQueue(q)) q.shift();   // 空間不夠就丟最舊的
+  while (q.length && !writeQueue(q)) q.shift();
 }
 let flushing = false;
 async function flushQueue() {
   if (TEST_MODE || flushing) return;
   flushing = true;
-  let q = readQueue();
+  const q = readQueue();
   while (q.length) {
     if (!(await upload(q[0]))) break;
     q.shift();

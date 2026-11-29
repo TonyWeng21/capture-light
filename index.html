@@ -28,17 +28,32 @@
     .small { font-size: 12.5px; color: #6f6a60; }
     .testmode { background: #ffe9a8; color: #5a4600; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; margin-bottom: 16px; display: none; }
 
-    /* 相機頁 */
-    #cameraView canvas { display: block; }
+    /* 相機頁（直拿：快門在下；橫拿：快門在右） */
+    #cameraView canvas { display: block; touch-action: none; }
     #hud { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center;
       font-size: 13px; color: rgba(255,255,255,.88); text-shadow: 0 1px 3px #000; pointer-events: none; }
-    #bar { position: fixed; left: 0; right: 0; bottom: 0; height: calc(140px + env(safe-area-inset-bottom));
-      background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
+    #bar { position: fixed; left: 0; right: 0; bottom: 0; height: calc(130px + env(safe-area-inset-bottom));
+      padding-bottom: env(safe-area-inset-bottom);
+      background: #000; display: flex; align-items: center; justify-content: center; }
     #shutter { width: 78px; height: 78px; border-radius: 50%; border: 5px solid #fff; background: #fff;
-      box-shadow: inset 0 0 0 4px #000; margin-bottom: env(safe-area-inset-bottom); }
+      box-shadow: inset 0 0 0 4px #000; flex: none; }
     #shutter:active { transform: scale(.92); }
     #shutter.busy { opacity: .4; }
-    #count { position: absolute; right: 24px; font-size: 13px; color: #ddd; margin-bottom: env(safe-area-inset-bottom); }
+    #count { position: absolute; right: 24px; font-size: 13px; color: #ddd; }
+    #zoom { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(142px + env(safe-area-inset-bottom));
+      display: flex; gap: 8px; z-index: 5; }
+    #zoom button { min-width: 40px; height: 40px; border-radius: 20px; border: 0; padding: 0 8px;
+      background: rgba(0,0,0,.55); color: #fff; font-size: 13px; font-weight: 600; }
+    #zoom button.on { color: #ffd60a; background: rgba(0,0,0,.75); }
+
+    @media (orientation: landscape) {
+      #bar { top: 0; bottom: 0; left: auto; right: 0; height: auto; padding-bottom: 0;
+        width: calc(120px + env(safe-area-inset-right)); padding-right: env(safe-area-inset-right); }
+      #count { right: auto; bottom: 18px; }
+      #zoom { left: auto; bottom: auto; top: 50%; transform: translateY(-50%); flex-direction: column;
+        right: calc(132px + env(safe-area-inset-right)); }
+      #hud { right: calc(120px + env(safe-area-inset-right)); }
+    }
     #toast { position: fixed; left: 50%; top: 42%; transform: translate(-50%,-50%); background: rgba(0,0,0,.78);
       padding: 12px 20px; border-radius: 12px; font-size: 15px; display: none; text-align: center; z-index: 30; }
 
@@ -68,11 +83,10 @@
   <section id="intro" class="screen on">
     <div class="page">
       <div class="testmode" id="testNote">測試模式：尚未設定上傳網址，照片不會被送出。</div>
-      <div class="tag">CAPTURE LIGHT · 淡江大學建築系畢業設計</div>
+      <div class="tag">CAPTURE LIGHT · 淡江建築 大四設計</div>
       <h1>你會把鏡頭<br>對準哪裡？</h1>
       <p>你現在在 <span class="chip" id="pointLabel">A</span><span class="chip" id="openingLabel"></span></p>
       <p>請透過眼前這個開口，用手機拍下<strong>你最想拍的一個畫面</strong>。不用刻意，也沒有標準答案。</p>
-      <p>這個研究想知道：設計者以為大家會看的地方，和每個人真正會看的地方，是不是一樣。</p>
       <button class="btn" id="btnStart">開始</button>
     </div>
   </section>
@@ -87,7 +101,7 @@
         <li>按下快門時手機朝向的方向與仰角</li>
         <li>你使用的是裝置上的哪一個開口</li>
       </ul>
-      <p class="small">資料只用於本畢業設計研究，不會記錄你的姓名、聯絡方式或所在位置，也不會拍攝你本人。你可以隨時關閉網頁停止參與。</p>
+      <p class="small">資料只用於這個設計課程的研究，不會記錄你的姓名、聯絡方式或所在位置，也不會拍攝你本人。你可以隨時關閉網頁停止參與。</p>
       <button class="btn" id="btnAgree">我同意，打開相機</button>
       <button class="btn ghost" id="btnDecline">先不要</button>
       <p class="small" style="margin-top:16px">接下來手機會詢問「相機」與「動作與方向」的權限，請都按允許。</p>
@@ -98,6 +112,7 @@
   <section id="camera" class="screen">
     <div id="cameraView"></div>
     <div id="hud"></div>
+    <div id="zoom"></div>
     <div id="bar">
       <button id="shutter" aria-label="拍照"></button>
       <div id="count"></div>
