@@ -26,6 +26,9 @@ const CONFIG = {
   // ⑤ 只允許直拿拍攝（true）；改成 false 就可以橫拿
   PORTRAIT_ONLY: true,
 
+  // 拍攝畫面與存下的照片是正方形（true）；改成 false 就是一般長方形
+  SQUARE: true,
+
   // ⑥ 上傳照片的長邊像素與壓縮品質（太大在戶外 4G 會傳很久）
   MAX_SIDE: 1600,
   JPEG_QUALITY: 0.82,

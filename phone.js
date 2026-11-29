@@ -274,11 +274,13 @@ function previewArea() {
   return { x: 0, y: 0, w: width, h: bar.top };                         // 直向：快門在下
 }
 
-// 影像中要保留的範圍（數位縮放時裁中間）
+// 影像中要保留的範圍：正方形時取中間最大的正方形，數位縮放時再往中間裁
 function sourceRect() {
   const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
   const f = digitalFactor();
-  const sw = vw / f, sh = vh / f;
+  const baseW = CONFIG.SQUARE ? Math.min(vw, vh) : vw;
+  const baseH = CONFIG.SQUARE ? Math.min(vw, vh) : vh;
+  const sw = baseW / f, sh = baseH / f;
   return { sx: (vw - sw) / 2, sy: (vh - sh) / 2, sw, sh };
 }
 
@@ -373,7 +375,7 @@ function takePhoto() {
     orientation: dir,
     zoom: +zoom.toFixed(2),
     zoomMode: hwZoom ? (digitalFactor() > 1.01 ? 'hardware+crop' : 'hardware') : (zoom > 1.01 ? 'crop' : 'none'),
-    photoOrientation: cv.width >= cv.height ? 'landscape' : 'portrait',
+    photoOrientation: cv.width === cv.height ? 'square' : (cv.width > cv.height ? 'landscape' : 'portrait'),
     photoRotated: rot,
     screen: {
       w: window.innerWidth, h: window.innerHeight, angle: screenAngle(),
