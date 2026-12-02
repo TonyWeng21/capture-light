@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Capture Light 側拍站</title>
+  <script src="config.js?v=8"></script>
+  <style>
+    :root { --bg:#111; --fg:#eee; --mute:#999; --ok:#3ecf8e; --warn:#f5a524; --bad:#ef4444; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; }
+    header { display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid #222; }
+    header h1 { font-size:16px; margin:0 12px 0 0; letter-spacing:.05em; }
+    select, input, button { font:inherit; background:#1d1d1d; color:var(--fg); border:1px solid #333; border-radius:6px; padding:6px 10px; }
+    button { cursor:pointer; }
+    button.primary { background:var(--ok); color:#000; border:none; font-weight:600; }
+    main { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:16px; padding:16px; }
+    .stage { position:relative; background:#000; border-radius:8px; overflow:hidden; }
+    video { width:100%; display:block; }
+    #grid { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+    .stat { display:flex; gap:16px; flex-wrap:wrap; color:var(--mute); font-size:13px; margin-top:8px; }
+    .stat b { color:var(--fg); font-weight:500; }
+    .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#555; margin-right:6px; vertical-align:middle; }
+    .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
+    aside h2 { font-size:14px; margin:0 0 8px; color:var(--mute); font-weight:500; }
+    #log { display:flex; flex-direction:column; gap:8px; max-height:calc(100vh - 140px); overflow:auto; }
+    .item { display:flex; gap:10px; background:#1a1a1a; border-radius:6px; padding:6px; font-size:12px; }
+    .item img { width:120px; border-radius:4px; }
+    .item .bad { color:var(--bad); } .item .ok { color:var(--ok); }
+    #err { color:var(--bad); padding:0 16px; }
+    label.chk { display:flex; gap:6px; align-items:center; color:var(--mute); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CAPTURE LIGHT · 側拍站</h1>
+    <select id="cam"><option>（先按「開始」以取得攝影機清單）</option></select>
+    <label class="chk">時間校正 <input id="offset" type="number" value="0" step="100" style="width:90px"> ms</label>
+    <label class="chk"><input id="showGrid" type="checkbox" checked> 參考格線</label>
+    <button id="start" class="primary">開始</button>
+    <button id="test">測試拍一張</button>
+  </header>
+  <div id="err"></div>
+  <main>
+    <div>
+      <div class="stage">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="grid"></canvas>
+      </div>
+      <div class="stat">
+        <span><span id="dCam" class="dot"></span>攝影機 <b id="sCam">未開始</b></span>
+        <span><span id="dNet" class="dot"></span>連線 <b id="sNet">—</b></span>
+        <span>緩衝 <b id="sBuf">0</b> 秒</span>
+        <span>已配對 <b id="sCount">0</b> 筆</span>
+        <span>最後檢查 <b id="sPoll">—</b></span>
+      </div>
+    </div>
+    <aside>
+      <h2>手機拍照紀錄 ↔ 側拍畫面</h2>
+      <div id="log"></div>
+    </aside>
+  </main>
+  <script src="side.js?v=9"></script>
+</body>
+</html>

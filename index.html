@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <title>Capture Light｜觀測點</title>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
-  <script src="config.js"></script>
+  <script src="config.js?v=8"></script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; height: 100%; background: #000; color: #fff; overscroll-behavior: none;
@@ -119,8 +119,9 @@
       <ul>
         <li>你拍下的照片</li>
         <li>按下快門時手機朝向的方向與仰角</li>
+        <li>旁邊的攝影機在你拍照當下的側面畫面（用來分析拍照的姿勢與身高）</li>
       </ul>
-      <p class="small">資料只用於這個設計課程的研究，不會記錄你的姓名、聯絡方式或所在位置，也不會拍攝你本人。你可以隨時關閉網頁停止參與。</p>
+      <p class="small">資料只用於這個設計課程的研究，不會記錄你的姓名、聯絡方式或所在位置；側面畫面只用於分析姿勢，不會公開。你可以隨時關閉網頁停止參與。</p>
       <button class="btn" id="btnAgree">我同意，打開相機</button>
       <button class="btn ghost" id="btnDecline">先不要</button>
       <p class="small" style="margin-top:16px">接下來手機會詢問「相機」與「動作與方向」的權限，請都按允許。</p>
@@ -162,6 +163,6 @@
   </div>
 
   <div id="toast"></div>
-  <script src="phone.js"></script>
+  <script src="phone.js?v=8"></script>
 </body>
 </html>
