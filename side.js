@@ -5,6 +5,7 @@
 
 const BUFFER_SEC = 30;        // 記憶體保留幾秒的畫面
 const FPS = 10;               // 每秒存幾張（骨架動圖需要比較密）
+const SAVE_SEQUENCE = false;  // true：另存快門前後的骨架序列 JSON 與骨架動圖 GIF；false：只存快門那一刻
 const SEQ_BEFORE_MS = 3000;   // 骨架序列：快門前幾毫秒
 const SEQ_AFTER_MS = 1000;    // 骨架序列：快門後幾毫秒
 const FRAME_WIDTH = 1280;     // 存下來的畫面寬度
@@ -123,8 +124,8 @@ async function handle(it) {
   const yoloUrl = annotate(bmp, person, pose);
   // 快門前後的骨架序列 ＋ 骨架動圖
   let seq = null, gif = null;
-  $('sPose').textContent = '計算骨架序列中…';
-  try {
+  if (SAVE_SEQUENCE) try {
+    $('sPose').textContent = '計算骨架序列中…';
     seq = await buildSequence(it.id, target, person, bmp.width / bmp.height);
     gif = await sequenceGif(seq);
   } catch (e) { console.warn('sequence failed', e); }
