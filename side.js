@@ -109,6 +109,14 @@ async function handle(it) {
     remember(it.id);
     return;
   }
+  // YOLO 骨架偵測
+  const bmp = await createImageBitmap(f.blob);
+  let person = null, pose = null;
+  try {
+    const people = await runPose(() => detectPeople(bmp, bmp.width, bmp.height));
+    person = mainPerson(people);
+    if (person) pose = analyzePose(person, bmp.width / bmp.height, getCalib());
+  } catch (e) { console.warn('pose failed', e); }
   const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f.blob); });
   let ok = false;
   for (let k = 0; k < 3 && !ok; k++) {
@@ -116,12 +124,12 @@ async function handle(it) {
       const r = await fetch(CONFIG.ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ type: 'side', recordId: it.id, image: dataUrl, dtMs: dt, frameTime: new Date(f.t).toISOString() }),
+        body: JSON.stringify({ type: 'side', recordId: it.id, image: dataUrl, dtMs: dt, frameTime: new Date(f.t).toISOString(), pose }),
       });
       ok = (await r.json()).ok === true;
     } catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
   }
-  addLog(it, URL.createObjectURL(f.blob), dt, ok ? null : '上傳失敗');
+  addLog(it, { bmp, person, pose }, dt, ok ? null : '上傳失敗');
   if (ok) { remember(it.id); $('sCount').textContent = ++count; }
 }
 
@@ -130,13 +138,50 @@ function remember(id) {
   localStorage.setItem('cl_side_done', JSON.stringify([...done].slice(-500)));
 }
 
-function addLog(it, img, dt, err) {
+function addLog(it, shot, dt, err) {
   const d = document.createElement('div');
   d.className = 'item';
-  d.innerHTML = (img ? `<img src="${img}">` : '') +
-    `<div>${new Date(it.clientTime).toLocaleTimeString()}<br>${it.id}<br>` +
-    (err ? `<span class="bad">${err}</span>` : `<span class="ok">已配對</span> 誤差 ${dt} ms`) + '</div>';
+  const p = shot && shot.pose;
+  const fmt = (v, u) => (v == null ? '—' : Math.round(v) + u);
+  d.innerHTML = `<div>${new Date(it.clientTime).toLocaleTimeString()}<br>` +
+    (err ? `<span class="bad">${err}</span>` : `<span class="ok">已配對</span> 誤差 ${dt} ms`) +
+    (shot ? `<br><b>${p ? p.posture : '未偵測到人'}</b>` + (p ? `<br>膝 ${fmt(p.kneeAngle, '°')}　髖 ${fmt(p.hipAngle, '°')}<br>手腕 ${fmt(p.wristCm, 'cm')}　眼 ${fmt(p.eyeCm, 'cm')}` : '') : '') +
+    '</div>';
+  if (shot && shot.bmp) {
+    const c = document.createElement('canvas');
+    c.width = 360; c.height = Math.round(360 * shot.bmp.height / shot.bmp.width);
+    const g = c.getContext('2d'); g.drawImage(shot.bmp, 0, 0, c.width, c.height);
+    if (shot.person) drawSkeleton(g, shot.person, c.width, c.height, '#3ecf8e');
+    d.prepend(c);
+  }
   $('log').prepend(d);
+}
+
+// ---------- YOLO：同一時間只跑一個 ----------
+let poseChain = Promise.resolve();
+function runPose(fn) { const p = poseChain.then(fn, fn); poseChain = p.catch(() => {}); return p; }
+
+// 即時骨架：方便架設時確認人有沒有完整入鏡
+let liveBusy = false, livePeople = [];
+async function liveTick() {
+  if (!$('livePose').checked || !video.videoWidth || liveBusy || document.hidden) return;
+  liveBusy = true;
+  try {
+    const t0 = performance.now();
+    livePeople = await runPose(() => detectPeople(video, video.videoWidth, video.videoHeight));
+    $('sPose').textContent = `運作中（${Math.round(performance.now() - t0)} ms）`;
+  } catch (e) { $('sPose').textContent = '載入失敗：' + e.message; }
+  liveBusy = false;
+  drawGrid();
+}
+
+// ---------- 高度校正 ----------
+// 在拍照位置立一支已知高度的竿子：先點竿子底部（地面），再點竿子頂端
+function getCalib() { try { return JSON.parse(localStorage.getItem('cl_side_calib')); } catch (e) { return null; } }
+let calibStep = 0, calibGround = null;
+function showCalib() {
+  const c = getCalib();
+  $('calibInfo').textContent = calibStep === 1 ? '① 點竿子底部（地面）' : calibStep === 2 ? '② 點竿子頂端' : c ? `已校正（${c.refCm} cm 參考）` : '尚未校正高度';
 }
 
 // ---------- 參考格線（方便對準地面與身高） ----------
@@ -145,10 +190,28 @@ function drawGrid() {
   c.width = r.width; c.height = r.height;
   const g = c.getContext('2d');
   g.clearRect(0, 0, c.width, c.height);
-  if (!$('showGrid').checked) return;
-  g.strokeStyle = 'rgba(255,255,255,.35)'; g.setLineDash([6, 6]);
+  g.strokeStyle = $('showGrid').checked ? 'rgba(255,255,255,.35)' : 'transparent';
+  g.setLineDash([6, 6]);
   for (let i = 1; i < 10; i++) { const y = c.height * i / 10; g.beginPath(); g.moveTo(0, y); g.lineTo(c.width, y); g.stroke(); }
   g.beginPath(); g.moveTo(c.width / 2, 0); g.lineTo(c.width / 2, c.height); g.stroke();
+  g.setLineDash([]);
+  const cal = getCalib();
+  if (cal) {
+    g.strokeStyle = '#f5a524'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(0, cal.groundY * c.height); g.lineTo(c.width, cal.groundY * c.height); g.stroke();
+    g.fillStyle = '#f5a524'; g.font = '13px sans-serif'; g.fillText('地面（校正）', 8, cal.groundY * c.height - 6);
+  }
+  if (!$('livePose').checked) return;
+  const main = mainPerson(livePeople);
+  for (const p of livePeople) {
+    drawSkeleton(g, p, c.width, c.height, p === main ? '#3ecf8e' : 'rgba(255,255,255,.5)');
+    if (p !== main) continue;
+    const a = analyzePose(p, video.videoWidth / video.videoHeight, cal);
+    const txt = a.posture + (a.wristCm != null ? `　手腕 ${Math.round(a.wristCm)} cm` : '') + (a.eyeCm != null ? `　眼 ${Math.round(a.eyeCm)} cm` : '');
+    g.font = 'bold 18px sans-serif'; const w = g.measureText(txt).width;
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(p.box[0] * c.width, p.box[1] * c.height - 28, w + 12, 26);
+    g.fillStyle = '#3ecf8e'; g.fillText(txt, p.box[0] * c.width + 6, p.box[1] * c.height - 9);
+  }
 }
 
 // ---------- 啟動 ----------
@@ -164,13 +227,30 @@ $('start').onclick = async () => {
     await openCam($('cam').value);
   } catch (e) { showErr('打不開攝影機：' + e.message + '（請允許瀏覽器使用攝影機）'); return; }
   timers.forEach(clearInterval);
-  timers = [setInterval(grabFrame, 1000 / FPS), setInterval(poll, POLL_MS)];
+  timers = [setInterval(grabFrame, 1000 / FPS), setInterval(poll, POLL_MS), setInterval(liveTick, 700)];
+  $('sPose').textContent = '載入模型中…';
+  loadPose().then(() => { $('sPose').textContent = '已載入'; }).catch((e) => { $('sPose').textContent = '載入失敗：' + e.message; });
   poll();
   $('start').textContent = '運作中';
   try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
 };
 $('cam').onchange = () => openCam($('cam').value).catch((e) => showErr(e.message));
 $('showGrid').onchange = drawGrid;
+$('livePose').onchange = () => { livePeople = []; drawGrid(); };
+$('calib').onclick = () => { calibStep = 1; document.querySelector('.stage').classList.add('calibrating'); showCalib(); };
+document.querySelector('.stage').addEventListener('click', (e) => {
+  if (!calibStep) return;
+  const r = video.getBoundingClientRect(), y = (e.clientY - r.top) / r.height;
+  if (calibStep === 1) { calibGround = y; calibStep = 2; showCalib(); return; }
+  const cmTxt = prompt('竿子（參考物）的高度是幾公分？', '100');
+  calibStep = 0; document.querySelector('.stage').classList.remove('calibrating');
+  const refCm = Number(cmTxt);
+  if (refCm > 0 && calibGround > y) {
+    localStorage.setItem('cl_side_calib', JSON.stringify({ groundY: calibGround, cmPerUnit: refCm / (calibGround - y), refCm }));
+  }
+  showCalib(); drawGrid();
+});
+showCalib();
 window.onresize = drawGrid;
 $('test').onclick = () => {
   if (!video.videoWidth) return;
@@ -189,3 +269,12 @@ document.addEventListener('visibilitychange', async () => {
 
 // 網址加 ?auto=1 時自動開始（Windows／Mac 啟動檔會用到）
 if (new URLSearchParams(location.search).get('auto') === '1') window.addEventListener('load', () => $('start').click());
+
+// 攝影機插拔時自動更新清單；新插上的 USB 攝影機會直接切換過去
+navigator.mediaDevices.addEventListener('devicechange', async () => {
+  if (!stream) return;
+  const before = [...$('cam').options].map((o) => o.value);
+  await listCams($('cam').value);
+  const added = [...$('cam').options].find((o) => !before.includes(o.value) && !/integrated|facetime|built-in/i.test(o.textContent));
+  if (added) { $('cam').value = added.value; openCam(added.value).catch((e) => showErr(e.message)); }
+});
