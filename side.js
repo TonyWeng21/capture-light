@@ -3,8 +3,10 @@
 // 每 3 秒問 Google 試算表有沒有新的手機拍照紀錄；有的話，
 // 挑出「手機按下快門那一刻」最接近的畫面，上傳並寫回同一列。
 
-const BUFFER_SEC = 60;        // 記憶體保留幾秒的畫面
-const FPS = 4;                // 每秒存幾張
+const BUFFER_SEC = 30;        // 記憶體保留幾秒的畫面
+const FPS = 10;               // 每秒存幾張（骨架動圖需要比較密）
+const SEQ_BEFORE_MS = 3000;   // 骨架序列：快門前幾毫秒
+const SEQ_AFTER_MS = 1000;    // 骨架序列：快門後幾毫秒
 const FRAME_WIDTH = 1280;     // 存下來的畫面寬度
 const POLL_MS = 3000;         // 多久檢查一次新紀錄
 const MAX_GAP_MS = 2000;      // 找不到 2 秒內的畫面就當作沒拍到
@@ -119,13 +121,20 @@ async function handle(it) {
   } catch (e) { console.warn('pose failed', e); }
   const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f.blob); });
   const yoloUrl = annotate(bmp, person, pose);
+  // 快門前後的骨架序列 ＋ 骨架動圖
+  let seq = null, gif = null;
+  $('sPose').textContent = '計算骨架序列中…';
+  try {
+    seq = await buildSequence(it.id, target, person, bmp.width / bmp.height);
+    gif = await sequenceGif(seq);
+  } catch (e) { console.warn('sequence failed', e); }
   let ok = false;
   for (let k = 0; k < 3 && !ok; k++) {
     try {
       const r = await fetch(CONFIG.ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ type: 'side', recordId: it.id, image: dataUrl, dtMs: dt, frameTime: new Date(f.t).toISOString(), pose, imageYolo: yoloUrl }),
+        body: JSON.stringify({ type: 'side', recordId: it.id, image: dataUrl, dtMs: dt, frameTime: new Date(f.t).toISOString(), pose, imageYolo: yoloUrl, sequence: seq, gif }),
       });
       ok = (await r.json()).ok === true;
     } catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
@@ -178,6 +187,73 @@ function annotate(bmp, person, pose) {
   g.fillStyle = '#3ecf8e';
   lines.forEach((t, i) => g.fillText(t, fs, fs * 1.6 + i * fs * 1.4));
   return c.toDataURL('image/jpeg', 0.85);
+}
+
+// ---------- 骨架序列：快門前 3 秒～後 1 秒，每一格都跑 YOLO ----------
+async function buildSequence(recordId, target, refPerson, aspect) {
+  const frames = buf.filter((f) => f.t >= target - SEQ_BEFORE_MS && f.t <= target + SEQ_AFTER_MS);
+  const out = [];
+  // 從快門那一格開始，分別往前、往後一格一格追蹤同一個人（和上一格框重疊最多的）
+  const res = new Array(frames.length).fill(null);
+  if (!frames.length) return null;
+  let k0 = 0;
+  frames.forEach((f, i) => { if (Math.abs(f.t - target) < Math.abs(frames[k0].t - target)) k0 = i; });
+  const pick = (ppl, ref) => {
+    if (!ppl.length) return null;
+    if (!ref) return mainPerson(ppl);
+    let best = null, bi = 0.05;
+    for (const p of ppl) { const v = iou(ref.box, p.box); if (v > bi) { bi = v; best = p; } }
+    return best || (ppl.length === 1 ? ppl[0] : null);
+  };
+  const run = async (i) => {
+    const bmp = await createImageBitmap(frames[i].blob);
+    const ppl = await runPose(() => detectPeople(bmp, bmp.width, bmp.height));
+    bmp.close && bmp.close();
+    return ppl;
+  };
+  for (const dir of [1, -1]) {
+    let ref = refPerson;
+    for (let i = dir === 1 ? k0 : k0 - 1; i >= 0 && i < frames.length; i += dir) {
+      res[i] = pick(await run(i), ref);
+      if (res[i]) ref = res[i];
+    }
+  }
+  frames.forEach((f, i) => {
+    const p = res[i];
+    out.push({
+      t: f.t - target,
+      person: p ? { score: +p.score.toFixed(2), box: p.box.map((v) => +v.toFixed(4)), kps: p.kps.map((k) => [+k[0].toFixed(4), +k[1].toFixed(4), +k[2].toFixed(2)]) } : null,
+      posture: p ? analyzePose(p, aspect, getCalib()).posture : null,
+    });
+  });
+  return { recordId, fps: FPS, aspect: +aspect.toFixed(4), shutterTime: new Date(target).toISOString(), beforeMs: SEQ_BEFORE_MS, afterMs: SEQ_AFTER_MS, calib: getCalib(), frames: out };
+}
+
+// 只有骨架、看不到臉的動圖（GIF）
+let gifenc = null;
+async function sequenceGif(seq) {
+  if (!seq || !seq.frames.some((f) => f.person)) return null;
+  if (!gifenc) gifenc = await import('https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js');
+  const W = 480, H = Math.round(W / seq.aspect);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  const palette = [[17, 17, 17], [62, 207, 142], [245, 165, 36], [235, 235, 235], [90, 90, 90]];
+  const enc = gifenc.GIFEncoder();
+  for (const f of seq.frames) {
+    g.fillStyle = '#111'; g.fillRect(0, 0, W, H);
+    if (seq.calib) { g.strokeStyle = '#f5a524'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, seq.calib.groundY * H); g.lineTo(W, seq.calib.groundY * H); g.stroke(); }
+    if (f.person) drawSkeleton(g, f.person, W, H, '#3ecf8e');
+    g.fillStyle = f.t >= 0 && f.t < 1000 / seq.fps ? '#f5a524' : '#ebebeb';
+    g.font = 'bold 16px sans-serif';
+    g.fillText(`${(f.t / 1000).toFixed(1)} s　${f.posture || ''}${Math.abs(f.t) < 1000 / seq.fps / 2 + 1 ? '　● 快門' : ''}`, 10, 24);
+    const px = g.getImageData(0, 0, W, H).data;
+    enc.writeFrame(gifenc.applyPalette(px, palette), W, H, { palette, delay: Math.round(1000 / seq.fps) });
+  }
+  enc.finish();
+  const bytes = enc.bytes();
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return 'data:image/gif;base64,' + btoa(bin);
 }
 
 // ---------- YOLO：同一時間只跑一個 ----------

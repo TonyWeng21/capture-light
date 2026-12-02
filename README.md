@@ -106,3 +106,7 @@ QR code 網址的格式是 `.../?p=A&o=1`：`p` 是觀測點，`o` 是開口。�
 - 需要上傳到 GitHub：`side.html`、`side.js`、`pose.js`、`yolov8n-pose.onnx`
 - 高度校正：在拍照位置立一支已知高度的竿子 → 按「高度校正」→ 先點竿子底部（地面）→ 再點竿子頂端 → 輸入高度。
   校正只對「拍照位置那個深度」準確；攝影機移動過就要重新校正。
+
+### 骨架序列與動圖
+每筆配對會另外存：快門前 3 秒～後 1 秒、每秒 10 格的骨架點（`記錄ID_seq.json`），以及只有骨架的動圖（`記錄ID_skeleton.gif`），放在雲端 `CaptureLight_side_seq`。
+需要上傳到 GitHub：`side.html`、`side.js`、`pose.js`、`pose-worker.js`。

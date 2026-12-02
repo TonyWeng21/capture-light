@@ -9,29 +9,28 @@ const BONES = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12], [11, 1
 
 let poseSession = null, poseBusy = false;
 
+// 推論在背景執行緒（pose-worker.js）
+let poseWorker = null, poseSeq = 0;
+const poseWait = new Map();
+function poseCall(msg, transfer) {
+  if (!poseWorker) {
+    poseWorker = new Worker('pose-worker.js?v=13');
+    poseWorker.onmessage = (e) => { const r = poseWait.get(e.data.id); if (r) { poseWait.delete(e.data.id); e.data.ok ? r[0](e.data) : r[1](new Error(e.data.error)); } };
+  }
+  return new Promise((res, rej) => { const id = ++poseSeq; poseWait.set(id, [res, rej]); poseWorker.postMessage({ ...msg, id }, transfer || []); });
+}
 async function loadPose() {
-  if (poseSession) return poseSession;
-  ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
-  poseSession = await ort.InferenceSession.create(POSE_MODEL, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+  if (!poseSession) poseSession = poseCall({ type: 'load', model: new URL(POSE_MODEL, location.href).href });
   return poseSession;
 }
 
 // src：video / canvas / ImageBitmap。回傳畫面中所有人（座標以 0~1 表示）
-const _pc = document.createElement('canvas');
 async function detectPeople(src, srcW, srcH) {
-  const s = await loadPose();
-  const scale = Math.min(POSE_SIZE / srcW, POSE_SIZE / srcH);
-  const w = Math.round(srcW * scale), h = Math.round(srcH * scale);
-  const px = (POSE_SIZE - w) / 2, py = (POSE_SIZE - h) / 2;
-  _pc.width = POSE_SIZE; _pc.height = POSE_SIZE;
-  const g = _pc.getContext('2d', { willReadFrequently: true });
-  g.fillStyle = '#727272'; g.fillRect(0, 0, POSE_SIZE, POSE_SIZE);
-  g.drawImage(src, px, py, w, h);
-  const d = g.getImageData(0, 0, POSE_SIZE, POSE_SIZE).data, N = POSE_SIZE * POSE_SIZE;
-  const inp = new Float32Array(3 * N);
-  for (let i = 0; i < N; i++) { inp[i] = d[i * 4] / 255; inp[N + i] = d[i * 4 + 1] / 255; inp[2 * N + i] = d[i * 4 + 2] / 255; }
-  const out = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', inp, [1, 3, POSE_SIZE, POSE_SIZE]) });
-  const o = out[s.outputNames[0]].data, A = 8400;   // [1, 56, 8400]
+  await loadPose();
+  const bitmap = await createImageBitmap(src);
+  const r = await poseCall({ type: 'run', bitmap, w: srcW, h: srcH }, [bitmap]);
+  const scale = r.sc, px = r.px, py = r.py;
+  const o = r.data, A = 8400;   // [1, 56, 8400]
   const cand = [];
   for (let a = 0; a < A; a++) {
     const sc = o[4 * A + a];
