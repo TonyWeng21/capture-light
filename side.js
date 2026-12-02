@@ -114,14 +114,14 @@ async function handle(it) {
   }
   // YOLO 骨架偵測
   const bmp = await createImageBitmap(f.blob);
-  let person = null, pose = null;
+  let person = null, pose = null, people = [];
   try {
-    const people = await runPose(() => detectPeople(bmp, bmp.width, bmp.height));
+    people = await runPose(() => detectPeople(bmp, bmp.width, bmp.height));
     person = mainPerson(people);
     if (person) pose = analyzePose(person, bmp.width / bmp.height, getCalib());
   } catch (e) { console.warn('pose failed', e); }
   const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f.blob); });
-  const yoloUrl = annotate(bmp, person, pose);
+  const yoloUrl = annotate(bmp, person, pose, people);
   // 快門前後的骨架序列 ＋ 骨架動圖
   let seq = null, gif = null;
   if (SAVE_SEQUENCE) try {
@@ -169,13 +169,14 @@ function addLog(it, shot, dt, err) {
 }
 
 // 畫上骨架與數據的側拍圖（另存一份到雲端）
-function annotate(bmp, person, pose) {
+function annotate(bmp, person, pose, people) {
   const c = document.createElement('canvas');
   c.width = bmp.width; c.height = bmp.height;
   const g = c.getContext('2d');
   g.drawImage(bmp, 0, 0);
   const cal = getCalib();
   if (cal) { g.strokeStyle = '#f5a524'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, cal.groundY * c.height); g.lineTo(c.width, cal.groundY * c.height); g.stroke(); }
+  for (const p of people || []) if (p !== person) drawSkeleton(g, p, c.width, c.height, 'rgba(255,255,255,.55)');
   if (person) drawSkeleton(g, person, c.width, c.height, '#3ecf8e');
   const f = (v, u) => (v == null ? '—' : Math.round(v) + u);
   const lines = pose
@@ -281,7 +282,7 @@ function getCalib() { try { return JSON.parse(localStorage.getItem('cl_side_cali
 let calibStep = 0, calibGround = null;
 function showCalib() {
   const c = getCalib();
-  $('calibInfo').textContent = calibStep === 1 ? '① 點竿子底部（地面）' : calibStep === 2 ? '② 點竿子頂端' : c ? `已校正（${c.refCm} cm 參考）` : '尚未校正高度';
+  $('calibInfo').textContent = calibStep === 1 ? '① 點竿子底部（地面）' : calibStep === 2 ? '② 點竿子頂端' : (c ? `已校正（${c.refCm} cm 參考）` : '尚未校正高度');
 }
 
 // ---------- 參考格線（方便對準地面與身高） ----------
@@ -339,8 +340,8 @@ $('showGrid').onchange = drawGrid;
 $('livePose').onchange = () => { livePeople = []; drawGrid(); };
 $('calib').onclick = () => { calibStep = 1; document.querySelector('.stage').classList.add('calibrating'); showCalib(); };
 document.querySelector('.stage').addEventListener('click', (e) => {
+  const r = video.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
   if (!calibStep) return;
-  const r = video.getBoundingClientRect(), y = (e.clientY - r.top) / r.height;
   if (calibStep === 1) { calibGround = y; calibStep = 2; showCalib(); return; }
   const cmTxt = prompt('竿子（參考物）的高度是幾公分？', '100');
   calibStep = 0; document.querySelector('.stage').classList.remove('calibrating');

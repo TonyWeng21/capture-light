@@ -113,3 +113,4 @@ function drawSkeleton(g, p, W, H, color) {
   }
   for (const k of p.kps) if (k[2] >= 0.4) { g.beginPath(); g.arc(k[0] * W, k[1] * H, g.lineWidth * 1.6, 0, 7); g.fill(); }
 }
+

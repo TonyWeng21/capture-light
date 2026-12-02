@@ -19,9 +19,9 @@ const CONFIG = {
     '3': { label: '蹲姿開口', heightCm: 70 },
   },
 
-  // ④ 拍完之後要不要問「你剛剛是站／坐／蹲／靠？」
+  // ④ 拍完之後要不要問「你剛剛是站／坐／蹲？」
   ASK_POSTURE: true,
-  POSTURES: ['站', '坐', '蹲', '靠著', '其他'],
+  POSTURES: ['站', '坐', '蹲'],
 
   // ⑤ 只允許直拿拍攝（true）；改成 false 就可以橫拿
   PORTRAIT_ONLY: true,
