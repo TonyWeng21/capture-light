@@ -118,13 +118,14 @@ async function handle(it) {
     if (person) pose = analyzePose(person, bmp.width / bmp.height, getCalib());
   } catch (e) { console.warn('pose failed', e); }
   const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f.blob); });
+  const yoloUrl = annotate(bmp, person, pose);
   let ok = false;
   for (let k = 0; k < 3 && !ok; k++) {
     try {
       const r = await fetch(CONFIG.ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ type: 'side', recordId: it.id, image: dataUrl, dtMs: dt, frameTime: new Date(f.t).toISOString(), pose }),
+        body: JSON.stringify({ type: 'side', recordId: it.id, image: dataUrl, dtMs: dt, frameTime: new Date(f.t).toISOString(), pose, imageYolo: yoloUrl }),
       });
       ok = (await r.json()).ok === true;
     } catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
@@ -155,6 +156,28 @@ function addLog(it, shot, dt, err) {
     d.prepend(c);
   }
   $('log').prepend(d);
+}
+
+// 畫上骨架與數據的側拍圖（另存一份到雲端）
+function annotate(bmp, person, pose) {
+  const c = document.createElement('canvas');
+  c.width = bmp.width; c.height = bmp.height;
+  const g = c.getContext('2d');
+  g.drawImage(bmp, 0, 0);
+  const cal = getCalib();
+  if (cal) { g.strokeStyle = '#f5a524'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, cal.groundY * c.height); g.lineTo(c.width, cal.groundY * c.height); g.stroke(); }
+  if (person) drawSkeleton(g, person, c.width, c.height, '#3ecf8e');
+  const f = (v, u) => (v == null ? '—' : Math.round(v) + u);
+  const lines = pose
+    ? [pose.posture, `膝角 ${f(pose.kneeAngle, '°')}　髖角 ${f(pose.hipAngle, '°')}　前傾 ${f(pose.torsoLean, '°')}`, `手腕離地 ${f(pose.wristCm, ' cm')}　眼睛離地 ${f(pose.eyeCm, ' cm')}`]
+    : ['未偵測到人'];
+  const fs = Math.round(c.width / 45);
+  g.font = `bold ${fs}px sans-serif`;
+  const w = Math.max(...lines.map((t) => g.measureText(t).width)) + fs;
+  g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(fs / 2, fs / 2, w, lines.length * fs * 1.4 + fs / 2);
+  g.fillStyle = '#3ecf8e';
+  lines.forEach((t, i) => g.fillText(t, fs, fs * 1.6 + i * fs * 1.4));
+  return c.toDataURL('image/jpeg', 0.85);
 }
 
 // ---------- YOLO：同一時間只跑一個 ----------
