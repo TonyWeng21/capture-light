@@ -37,6 +37,103 @@ let pinch = null;
 // 方向感測的最新數值
 const ori = { alpha: null, beta: null, gamma: null, absolute: false, compass: null, compassAcc: null, t: 0 };
 
+
+// ---------------------------------------------------------------
+// 中文／English
+// ---------------------------------------------------------------
+const LANG_KEY = 'cl_lang';
+let LANG = 'zh';
+const POINTS_EN = { A: 'Hobe Fishing Harbor' };                 // 觀測點英文名稱
+const POSTURE_EN = { '站': 'Standing', '坐': 'Sitting', '蹲': 'Squatting' };   // 資料仍存中文
+const I18N = {
+  zh: {
+    pageTitle: 'Capture Light｜觀測點',
+    testNote: '測試模式：尚未設定上傳網址，照片不會被送出。',
+    tag: 'CAPTURE LIGHT · 淡江建築 大四設計',
+    title: '你會把鏡頭<br>對準哪裡？',
+    youAreAt: '你現在在',
+    introText: '請透過眼前這個開口，用手機拍下<strong>你最想拍的一個畫面</strong>。<br>每次掃描只能拍一張。',
+    portraitTip: '請直拿手機拍攝',
+    start: '開始',
+    beforeTag: '開始之前',
+    recordsTitle: '這次拍攝會記錄',
+    rec1: '你拍下的照片',
+    rec2: '按下快門時手機朝向的方向與仰角',
+    rec3: '旁邊的攝影機在你拍照當下的側面畫面（用來分析拍照的姿勢與身高）',
+    privacy: '資料只用於這個設計課程的研究，不會記錄你的姓名、聯絡方式或所在位置；側面畫面只用於分析姿勢，不會公開。你可以隨時關閉網頁停止參與。',
+    agree: '我同意，打開相機',
+    decline: '先不要',
+    permNote: '接下來手機會詢問「相機」與「動作與方向」的權限，請都按允許。',
+    rotate: '請把手機轉成直的<br>再拍攝',
+    askTitle: '剛剛拍照時，你是…',
+    skip: '略過',
+    resultTag: '測試模式・這筆資料沒有上傳',
+    resultTitle: '會送出的內容',
+    done: '完成',
+    doneTitle: '已記錄，謝謝你！',
+    doneNote: '你拍下的畫面已經收到了。',
+    doneSmall: '每次掃描只能拍一張。如果想再拍一次，請重新掃描 QR code。',
+    offlineNote: '網路不穩，照片已先存在手機裡，下次打開這個網頁時會自動補傳。',
+    uploading: '上傳中…',
+    noMotion: '沒有方向權限：仍可拍照，但不會記錄方向',
+    camError: '打不開相機：請確認網址是 https 開頭，並允許相機權限。',
+    pointPrefix: '觀測點',
+    heading: '方向',
+    elevation: '仰角',
+  },
+  en: {
+    pageTitle: 'Capture Light | Viewpoint',
+    testNote: 'Test mode: no upload address is set, so photos will not be sent.',
+    tag: 'CAPTURE LIGHT · TKU ARCHITECTURE · DESIGN STUDIO',
+    title: 'Where would you<br>point your camera?',
+    youAreAt: 'You are at',
+    introText: 'Look through the opening in front of you and take <strong>the one photo you most want to take</strong>.<br>One photo per scan.',
+    portraitTip: 'Please hold your phone upright',
+    start: 'Start',
+    beforeTag: 'BEFORE YOU START',
+    recordsTitle: 'This session records',
+    rec1: 'The photo you take',
+    rec2: 'The direction and tilt of your phone when you press the shutter',
+    rec3: 'A side view from the camera nearby at the moment you take the photo (used to study posture and height)',
+    privacy: 'The data is used only for research in this design course. We do not record your name, contact details or location, and the side view is used only for posture analysis and will not be published. You can close this page at any time to stop.',
+    agree: 'I agree — open the camera',
+    decline: 'Not now',
+    permNote: 'Your phone will ask for access to the “Camera” and “Motion & Orientation”. Please allow both.',
+    rotate: 'Please turn your phone upright<br>to take the photo',
+    askTitle: 'When you took the photo, you were…',
+    skip: 'Skip',
+    resultTag: 'TEST MODE · THIS RECORD WAS NOT UPLOADED',
+    resultTitle: 'Data that would be sent',
+    done: 'Done',
+    doneTitle: 'Recorded — thank you!',
+    doneNote: 'We have received your photo.',
+    doneSmall: 'One photo per scan. To take another one, please scan the QR code again.',
+    offlineNote: 'The connection is unstable. Your photo is saved on your phone and will upload automatically the next time you open this page.',
+    uploading: 'Uploading…',
+    noMotion: 'No motion access: you can still take a photo, but the direction will not be recorded',
+    camError: 'Cannot open the camera. Make sure the address starts with https and allow camera access.',
+    pointPrefix: 'Viewpoint',
+    heading: 'Heading',
+    elevation: 'Tilt',
+  },
+};
+function t(k) { return (I18N[LANG] && I18N[LANG][k]) || I18N.zh[k] || k; }
+function pointName() {
+  if (LANG === 'en') return POINTS_EN[POINT] || `${t('pointPrefix')} ${POINT}`;
+  return (CONFIG.POINTS && CONFIG.POINTS[POINT]) || `${t('pointPrefix')} ${POINT}`;
+}
+function setLang(l) {
+  LANG = l === 'en' ? 'en' : 'zh';
+  try { sessionStorage.setItem(LANG_KEY, LANG); } catch (e) {}
+  document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-Hant';
+  document.title = t('pageTitle');
+  for (const el of document.querySelectorAll('[data-i18n]')) el.innerHTML = t(el.dataset.i18n);
+  document.getElementById('pointLabel').textContent = pointName();
+  for (const b of document.querySelectorAll('#choices button')) {
+    b.textContent = LANG === 'en' ? (POSTURE_EN[b.dataset.value] || b.dataset.value) : b.dataset.value;
+  }
+}
+
 // ---------------------------------------------------------------
 function setup() {
   const c = createCanvas(windowWidth, windowHeight);
@@ -44,7 +141,7 @@ function setup() {
   pixelDensity(1);
   noLoop();
 
-  document.getElementById('pointLabel').textContent = (CONFIG.POINTS && CONFIG.POINTS[POINT]) || `觀測點 ${POINT}`;
+  document.getElementById('pointLabel').textContent = pointName();
   // 介紹頁只顯示觀測點名稱，不顯示開口標籤（開口仍會記錄在資料裡）
   document.getElementById('openingLabel').style.display = 'none';
   if (TEST_MODE) document.getElementById('testNote').style.display = 'block';
@@ -55,6 +152,7 @@ function setup() {
   for (const label of CONFIG.POSTURES) {
     const b = document.createElement('button');
     b.textContent = label;
+    b.dataset.value = label;
     b.addEventListener('click', () => finishShot(label));
     box.appendChild(b);
   }
@@ -76,6 +174,9 @@ function setup() {
 
   // 用原生 click：iPhone 只在 click 裡允許要求權限
   document.getElementById('btnStart').addEventListener('click', () => show('consent'));
+  document.getElementById('btnZh').addEventListener('click', () => { setLang('zh'); show('intro'); });
+  document.getElementById('btnEn').addEventListener('click', () => { setLang('en'); show('intro'); });
+  try { if (sessionStorage.getItem(LANG_KEY)) setLang(sessionStorage.getItem(LANG_KEY)); } catch (e) {}
   document.getElementById('btnDecline').addEventListener('click', () => show('intro'));
   document.getElementById('btnAgree').addEventListener('click', startCamera);
   document.getElementById('shutter').addEventListener('click', takePhoto);
@@ -142,7 +243,7 @@ async function startCamera() {
     if (typeof DeviceOrientationEvent !== 'undefined' &&
         typeof DeviceOrientationEvent.requestPermission === 'function') {
       const r = await DeviceOrientationEvent.requestPermission();
-      if (r !== 'granted') toast('沒有方向權限：仍可拍照，但不會記錄方向', 2600);
+      if (r !== 'granted') toast(t('noMotion'), 2600);
     }
   } catch (e) { console.warn(e); }
 
@@ -173,7 +274,7 @@ async function startCamera() {
     loop();
   } catch (e) {
     console.error(e);
-    alert('打不開相機：請確認網址是 https 開頭，並允許相機權限。\n\n' + e.message);
+    alert(t('camError') + '\n\n' + e.message);
   }
 }
 
@@ -369,8 +470,7 @@ function draw() {
 
   const h = dir.heading == null ? '—' : `${dir.heading.toFixed(0)}°`;
   const e = dir.elevation == null ? '—' : `${dir.elevation >= 0 ? '+' : ''}${dir.elevation.toFixed(0)}°`;
-  const where = (CONFIG.POINTS && CONFIG.POINTS[POINT]) || `觀測點 ${POINT}`;
-  document.getElementById('hud').textContent = `${where}　方向 ${h}　仰角 ${e}`;
+  document.getElementById('hud').textContent = `${pointName()}　${t('heading')} ${h}　${t('elevation')} ${e}`;
 }
 
 // ---------------------------------------------------------------
@@ -417,7 +517,9 @@ function takePhoto() {
     screen: {
       w: window.innerWidth, h: window.innerHeight, angle: screenAngle(),
       videoW: videoEl.videoWidth, videoH: videoEl.videoHeight,
+      lang: LANG,
     },
+    lang: LANG,
     userAgent: navigator.userAgent,
     width: cv.width,
     height: cv.height,
@@ -462,7 +564,7 @@ async function finishShot(posture) {
     return;
   }
 
-  toast('上傳中…', 15000);
+  toast(t('uploading'), 15000);
   const ok = await upload(rec);
   document.getElementById('toast').style.display = 'none';
   if (ok) {
@@ -470,7 +572,7 @@ async function finishShot(posture) {
     showDone(true, rec.image);
   } else {
     enqueue(rec);
-    showDone(true, rec.image, '網路不穩，照片已先存在手機裡，下次打開這個網頁時會自動補傳。');
+    showDone(true, rec.image, t('offlineNote'));
   }
   busy = false;
 }
