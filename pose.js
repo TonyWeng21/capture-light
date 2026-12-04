@@ -116,3 +116,36 @@ function drawSkeleton(g, p, W, H, color) {
   for (const k of p.kps) if (k[2] >= 0.4) { g.beginPath(); g.arc(k[0] * W, k[1] * H, g.lineWidth * 1.6, 0, 7); g.fill(); }
 }
 
+// ---------- 多人時：判斷誰是拍攝者 ----------
+// 只看「誰把手機舉近臉」：手腕高於手肘 +0.5、手腕靠近臉 +0.5、雙手一起拿著 +0.3
+// 分數相同（例如都沒舉手機）時，選比較大、比較靠近鏡頭的人
+function phoneScore(p, aspect) {
+  const K = p.kps, ok = (i) => K[i][2] > 0.4, P = (i) => [K[i][0] * aspect, K[i][1]];
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  if (!ok(5) || !ok(6)) return 0;
+  const shW = Math.max(dist(P(5), P(6)), 0.02);
+  const face = ok(0) ? P(0) : [1, 2].some(ok) ? P(ok(1) ? 1 : 2) : null;
+  let best = 0;
+  for (const [w, e] of [[9, 7], [10, 8]]) {
+    if (!ok(w)) continue;
+    let s = 0;
+    if (ok(e) && K[w][1] < K[e][1]) s += 0.5;            // 手腕高於手肘
+    if (face && dist(P(w), face) < 1.3 * shW) s += 0.5;   // 手靠近臉
+    best = Math.max(best, s);
+  }
+  if (ok(9) && ok(10) && dist(P(9), P(10)) < 0.6 * shW && best >= 0.5) best += 0.3;   // 雙手一起拿著
+  return best;
+}
+
+function pickShooter(people, aspect) {
+  if (!people.length) return null;
+  if (people.length === 1) return people[0];
+  const maxA = Math.max(...people.map((p) => (p.box[2] - p.box[0]) * (p.box[3] - p.box[1])));
+  let best = null, bs = -1;
+  for (const p of people) {
+    const sz = ((p.box[2] - p.box[0]) * (p.box[3] - p.box[1])) / maxA;
+    const s = phoneScore(p, aspect) + 0.2 * sz;
+    if (s > bs) { bs = s; best = p; }
+  }
+  return best;
+}

@@ -166,7 +166,7 @@ async function handleInner(it) {
   let person = null, pose = null, people = [];
   try {
     people = await runPose(() => detectPeople(bmp, bmp.width, bmp.height));
-    person = mainPerson(people);
+    person = pickShooter(people, bmp.width / bmp.height);
     if (person) pose = analyzePose(person, bmp.width / bmp.height, getCalib());
   } catch (e) { console.warn('pose failed', e); }
   const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f.blob); });
@@ -352,7 +352,7 @@ function drawGrid() {
     g.fillStyle = '#f5a524'; g.font = '13px sans-serif'; g.fillText('地面（校正）', 8, cal.groundY * c.height - 6);
   }
   if (!$('livePose').checked) return;
-  const main = mainPerson(livePeople);
+  const main = pickShooter(livePeople, video.videoWidth / video.videoHeight);
   for (const p of livePeople) {
     drawSkeleton(g, p, c.width, c.height, p === main ? '#3ecf8e' : 'rgba(255,255,255,.5)');
     if (p !== main) continue;
