@@ -9,7 +9,9 @@ const SAVE_SEQUENCE = false;  // true：另存快門前後的骨架序列 JSON �
 const SEQ_BEFORE_MS = 3000;   // 骨架序列：快門前幾毫秒
 const SEQ_AFTER_MS = 1000;    // 骨架序列：快門後幾毫秒
 const FRAME_WIDTH = 1280;     // 存下來的畫面寬度
-const POLL_MS = 3000;         // 多久檢查一次新紀錄
+const POLL_ACTIVE_MS = 1000;   // 有人掃碼時：多久檢查一次新紀錄
+const POLL_IDLE_MS = 2000;     // 待機時：多久檢查一次有沒有人掃碼
+const GRACE_MS = 8000;         // 拍完後再多側拍幾秒才回到待機
 const MAX_GAP_MS = 2000;      // 找不到 2 秒內的畫面就當作沒拍到
 
 const $ = (id) => document.getElementById(id);
@@ -62,8 +64,22 @@ async function openCam(deviceId) {
 
 // ---------- 畫面緩衝 ----------
 const cap = document.createElement('canvas');
+// ---------- 待機／側拍中 ----------
+// 有人掃 QR code（試算表回報 active > 0）才開始存畫面、跑 YOLO；沒人時待機
+let activeScans = 0, graceUntil = 0, wasCapturing = null;
+function capturing() { return $('alwaysOn').checked || activeScans > 0 || Date.now() < graceUntil; }
+function updateMode() {
+  const on = capturing();
+  if (on !== wasCapturing) {
+    wasCapturing = on;
+    if (!on) { buf.length = 0; livePeople = []; $('sBuf').textContent = 0; drawGrid(); }
+    document.querySelector('.stage').classList.toggle('idle', !on);
+  }
+  setStat('dMode', on ? (activeScans > 0 ? `側拍中（${activeScans} 人掃碼）` : '側拍中') : '待機：等待有人掃 QR code', on ? 'ok' : '', 'sMode');
+}
+
 function grabFrame() {
-  if (!video.videoWidth) return;
+  if (!video.videoWidth || !capturing()) return;
   const t = Date.now();
   cap.width = FRAME_WIDTH;
   cap.height = Math.round(FRAME_WIDTH * video.videoHeight / video.videoWidth);
@@ -83,6 +99,10 @@ function nearest(t) {
 }
 
 // ---------- 和試算表溝通 ----------
+async function pollLoop() {
+  await poll();
+  setTimeout(pollLoop, capturing() ? POLL_ACTIVE_MS : POLL_IDLE_MS);
+}
 async function poll() {
   try {
     const url = CONFIG.ENDPOINT + '?action=since&after=' + (lastRow == null ? -1 : lastRow);
@@ -90,11 +110,17 @@ async function poll() {
     if (!j.ok) throw new Error(j.error || 'bad response');
     setStat('dNet', '正常', 'ok', 'sNet');
     $('sPoll').textContent = new Date().toLocaleTimeString();
+    const prev = activeScans;
+    activeScans = j.active || 0;
+    if (prev > 0 && activeScans === 0) graceUntil = Date.now() + GRACE_MS;   // 剛拍完：保留畫面，等紀錄進來
+    updateMode();
     if (lastRow == null) { lastRow = j.last; return; }   // 第一次只記住目前位置，不處理舊資料
     for (const it of j.items) {
       lastRow = Math.max(lastRow, it.row);
       if (!it.id || done.has(it.id)) continue;
+      graceUntil = Date.now() + GRACE_MS;      // 處理完之前不要回到待機
       await handle(it);
+      graceUntil = Date.now() + GRACE_MS;
     }
   } catch (e) {
     setStat('dNet', '連不上（會自動重試）', 'bad', 'sNet');
@@ -103,6 +129,10 @@ async function poll() {
 }
 
 async function handle(it) {
+  handling = true;
+  try { await handleInner(it); } finally { handling = false; }
+}
+async function handleInner(it) {
   const offset = Number($('offset').value) || 0;
   const target = new Date(it.clientTime).getTime() + offset;
   const f = nearest(target);
@@ -263,14 +293,14 @@ let poseChain = Promise.resolve();
 function runPose(fn) { const p = poseChain.then(fn, fn); poseChain = p.catch(() => {}); return p; }
 
 // 即時骨架：方便架設時確認人有沒有完整入鏡
-let liveBusy = false, livePeople = [];
+let liveBusy = false, livePeople = [], handling = false;
 async function liveTick() {
-  if (!$('livePose').checked || !video.videoWidth || liveBusy || document.hidden) return;
+  if (!$('livePose').checked || !video.videoWidth || liveBusy || handling || document.hidden || !capturing()) return;
   liveBusy = true;
   try {
     const t0 = performance.now();
     livePeople = await runPose(() => detectPeople(video, video.videoWidth, video.videoHeight));
-    $('sPose').textContent = `運作中（${Math.round(performance.now() - t0)} ms）`;
+    $('sPose').textContent = `${poseBackend()}・${Math.round(performance.now() - t0)} ms`;
   } catch (e) { $('sPose').textContent = '載入失敗：' + e.message; }
   liveBusy = false;
   drawGrid();
@@ -316,6 +346,8 @@ function drawGrid() {
 }
 
 // ---------- 啟動 ----------
+let pollStarted = false;
+$('alwaysOn').onchange = updateMode;
 $('start').onclick = async () => {
   showErr('');
   if (!CONFIG.ENDPOINT) { showErr('config.js 裡的 ENDPOINT 是空的，側拍站需要上傳網址才能運作。'); return; }
@@ -328,10 +360,10 @@ $('start').onclick = async () => {
     await openCam($('cam').value);
   } catch (e) { showErr('打不開攝影機：' + e.message + '（請允許瀏覽器使用攝影機）'); return; }
   timers.forEach(clearInterval);
-  timers = [setInterval(grabFrame, 1000 / FPS), setInterval(poll, POLL_MS), setInterval(liveTick, 700)];
+  timers = [setInterval(grabFrame, 1000 / FPS), setInterval(liveTick, 500), setInterval(updateMode, 1000)];
   $('sPose').textContent = '載入模型中…';
   loadPose().then(() => { $('sPose').textContent = '已載入'; }).catch((e) => { $('sPose').textContent = '載入失敗：' + e.message; });
-  poll();
+  if (!pollStarted) { pollStarted = true; pollLoop(); }
   $('start').textContent = '運作中';
   try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
 };

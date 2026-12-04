@@ -6,7 +6,9 @@
 //        → 姿勢自評（可略過）→ 上傳到 Google 試算表＋雲端硬碟
 //   ・直拿、橫拿都可以；鎖定直向時橫拿，照片也會自動轉正
 //   ・兩指縮放或點 1× 2× 3×；畫面上看到的範圍＝存下來的照片
-//   ・沒有網路時先存在手機，下次有網路或再拍一張時自動補傳
+//   ・沒有網路時先存在手機，下次有網路時自動補傳
+//   ・每掃一次 QR code 只能拍一張；拍完就結束（要再拍請重新掃描）
+//   ・一打開網頁就通知側拍站「有人掃碼了」，側拍站才開始側拍
 // =============================================================
 const params = new URLSearchParams(location.search);
 const POINT = (params.get('p') || 'A').slice(0, 20);
@@ -16,6 +18,7 @@ const TEST_MODE = !CONFIG.ENDPOINT || !/^https:\/\/script\.google\.com\//.test(C
 const SESSION = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
   : String(Date.now()) + Math.random().toString(16).slice(2);
 const QUEUE_KEY = 'cl_upload_queue';
+const DONE_KEY = 'cl_done_' + location.search;   // 這次掃碼（這個分頁）是否已經拍過
 const ZOOM_PRESETS = [1, 2, 3];
 const MAX_ZOOM = 5;
 
@@ -77,10 +80,44 @@ function setup() {
   document.getElementById('btnAgree').addEventListener('click', startCamera);
   document.getElementById('shutter').addEventListener('click', takePhoto);
   document.getElementById('btnSkip').addEventListener('click', () => finishShot(null));
-  document.getElementById('btnBack').addEventListener('click', () => document.getElementById('result').classList.remove('on'));
+  document.getElementById('btnBack').addEventListener('click', () => showDone(true, document.getElementById('resultImg').src));
 
   flushQueue();
   window.addEventListener('online', flushQueue);
+
+  // 同一次掃碼已經拍過（例如重新整理）→ 直接顯示結束畫面
+  let done = false;
+  // 3 分鐘內重新整理仍算同一次；有些手機重新掃碼會沿用同一個分頁，所以不永久鎖住
+  try { done = Date.now() - Number(sessionStorage.getItem(DONE_KEY) || 0) < 3 * 60 * 1000; } catch (e) {}
+  if (done) { showDone(false); return; }
+  pingScan();
+}
+
+// 通知側拍站：有人掃了 QR code
+function pingScan() {
+  if (TEST_MODE) return;
+  fetch(CONFIG.ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ type: 'scan', session: SESSION, point: POINT, opening: OPENING, clientTime: new Date().toISOString() }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+// 拍完一張就結束：關掉相機、顯示感謝畫面
+function stopCamera() {
+  camReady = false;
+  try { if (videoEl && videoEl.srcObject) videoEl.srcObject.getTracks().forEach((t) => t.stop()); } catch (e) {}
+}
+function showDone(withThumb, thumb, note) {
+  stopCamera();
+  try { if (withThumb) sessionStorage.setItem(DONE_KEY, String(Date.now())); } catch (e) {}
+  if (withThumb && thumb) { const im = document.getElementById('doneThumb'); im.src = thumb; im.style.display = 'block'; }
+  if (note) document.getElementById('doneNote').textContent = note;
+  document.getElementById('result').classList.remove('on');
+  document.getElementById('ask').classList.remove('on');
+  show('done');
+  noLoop();
 }
 
 function windowResized() { resizeCanvas(windowWidth, windowHeight); }
@@ -340,7 +377,7 @@ function draw() {
 // 拍照：保存「按下那一瞬間」看到的畫面與方向
 // ---------------------------------------------------------------
 function takePhoto() {
-  if (busy || !camReady) return;
+  if (busy || !camReady || shots > 0) return;
   if (updateRotateHint(cameraDirection())) return;     // 只允許直拿時，橫拿不能拍
   busy = true;
   flashUntil = millis() + 250;
@@ -406,7 +443,7 @@ async function finishShot(posture) {
   pending = null;
   rec.posture = posture;
   shots++;
-  document.getElementById('count').textContent = `已拍 ${shots} 張`;
+  stopCamera();
 
   if (TEST_MODE) {
     const preview = { ...rec, image: `(JPEG ${Math.round(rec.image.length * 0.75 / 1024)} KB)` };
@@ -417,14 +454,15 @@ async function finishShot(posture) {
     return;
   }
 
-  toast('上傳中…', 10000);
+  toast('上傳中…', 15000);
   const ok = await upload(rec);
+  document.getElementById('toast').style.display = 'none';
   if (ok) {
-    toast('已記錄，謝謝！可以再拍一張');
     flushQueue();
+    showDone(true, rec.image);
   } else {
     enqueue(rec);
-    toast('網路不穩，已先存在手機，稍後會自動補傳', 3000);
+    showDone(true, rec.image, '網路不穩，照片已先存在手機裡，下次打開這個網頁時會自動補傳。');
   }
   busy = false;
 }

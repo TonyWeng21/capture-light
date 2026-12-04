@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <title>Capture Light｜觀測點</title>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
-  <script src="config.js?v=9"></script>
+  <script src="config.js?v=10"></script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; height: 100%; background: #000; color: #fff; overscroll-behavior: none;
@@ -102,7 +102,7 @@
       <div class="tag">CAPTURE LIGHT · 淡江建築 大四設計</div>
       <h1>你會把鏡頭<br>對準哪裡？</h1>
       <p>你現在在 <span class="chip" id="pointLabel">A</span><span class="chip" id="openingLabel"></span></p>
-      <p>請透過眼前這個開口，用手機拍下<strong>你最想拍的一個畫面</strong>。</p>
+      <p>請透過眼前這個開口，用手機拍下<strong>你最想拍的一個畫面</strong>。<br>每次掃描只能拍一張。</p>
       <p class="portraitTip" id="portraitTip">
         <svg width="16" height="22" viewBox="0 0 16 22" aria-hidden="true"><rect x="1" y="1" width="14" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><line x1="6" y1="17.5" x2="10" y2="17.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         請直拿手機拍攝
@@ -159,10 +159,21 @@
     <h3>會送出的內容</h3>
     <img id="resultImg" alt="">
     <pre id="resultJson"></pre>
-    <button class="btn" id="btnBack">回到相機</button>
+    <button class="btn" id="btnBack">完成</button>
   </div>
 
+  <!-- 5. 結束 -->
+  <section id="done" class="screen">
+    <div class="page">
+      <div class="tag">CAPTURE LIGHT</div>
+      <h1>已記錄，謝謝你！</h1>
+      <img id="doneThumb" alt="" style="display:none;width:100%;max-width:360px;border-radius:12px;margin:8px 0 16px">
+      <p id="doneNote">你拍下的畫面已經收到了。</p>
+      <p class="small">每次掃描只能拍一張。如果想再拍一次，請重新掃描 QR code。</p>
+    </div>
+  </section>
+
   <div id="toast"></div>
-  <script src="phone.js?v=9"></script>
+  <script src="phone.js?v=10"></script>
 </body>
 </html>

@@ -2,8 +2,8 @@
 // 偵測側拍畫面裡的人，算出姿態（站／坐／蹲／彎腰）、膝角、髖角、軀幹前傾，
 // 以及校正後的手腕離地、眼睛離地高度（cm）。
 
-const POSE_MODEL = 'yolov8n-pose.onnx';
-const POSE_SIZE = 640;
+const POSE_MODEL = 'yolov8n-pose-416.onnx';   // 416×416：比 640 快約 3 倍，人在畫面裡夠大時準確度差不多
+const POSE_SIZE = 416;
 const KP = ['鼻', '左眼', '右眼', '左耳', '右耳', '左肩', '右肩', '左肘', '右肘', '左腕', '右腕', '左髖', '右髖', '左膝', '右膝', '左踝', '右踝'];
 const BONES = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [0, 5], [0, 6]];
 
@@ -14,15 +14,17 @@ let poseWorker = null, poseSeq = 0;
 const poseWait = new Map();
 function poseCall(msg, transfer) {
   if (!poseWorker) {
-    poseWorker = new Worker('pose-worker.js?v=13');
+    poseWorker = new Worker('pose-worker.js?v=18');
     poseWorker.onmessage = (e) => { const r = poseWait.get(e.data.id); if (r) { poseWait.delete(e.data.id); e.data.ok ? r[0](e.data) : r[1](new Error(e.data.error)); } };
   }
   return new Promise((res, rej) => { const id = ++poseSeq; poseWait.set(id, [res, rej]); poseWorker.postMessage({ ...msg, id }, transfer || []); });
 }
 async function loadPose() {
-  if (!poseSession) poseSession = poseCall({ type: 'load', model: new URL(POSE_MODEL, location.href).href });
+  if (!poseSession) poseSession = poseCall({ type: 'load', model: new URL(POSE_MODEL, location.href).href, size: POSE_SIZE }).then((r) => { poseEP = r.ep; return r; });
   return poseSession;
 }
+let poseEP = '';
+function poseBackend() { return poseEP === 'webgpu' ? 'GPU' : poseEP === 'wasm' ? 'CPU' : ''; }
 
 // src：video / canvas / ImageBitmap。回傳畫面中所有人（座標以 0~1 表示）
 async function detectPeople(src, srcW, srcH) {
@@ -30,7 +32,7 @@ async function detectPeople(src, srcW, srcH) {
   const bitmap = await createImageBitmap(src);
   const r = await poseCall({ type: 'run', bitmap, w: srcW, h: srcH }, [bitmap]);
   const scale = r.sc, px = r.px, py = r.py;
-  const o = r.data, A = 8400;   // [1, 56, 8400]
+  const o = r.data, A = r.dims[2];   // [1, 56, 錨點數]
   const cand = [];
   for (let a = 0; a < A; a++) {
     const sc = o[4 * A + a];
