@@ -112,6 +112,7 @@ async function poll() {
     $('sPoll').textContent = new Date().toLocaleTimeString();
     const prev = activeScans;
     activeScans = j.active || 0;
+    for (const sh of j.shutters || []) pinShutter(sh);
     if (prev > 0 && activeScans === 0) graceUntil = Date.now() + GRACE_MS;   // 剛拍完：保留畫面，等紀錄進來
     updateMode();
     if (lastRow == null) { lastRow = j.last; return; }   // 第一次只記住目前位置，不處理舊資料
@@ -132,10 +133,26 @@ async function handle(it) {
   handling = true;
   try { await handleInner(it); } finally { handling = false; }
 }
+// ---------- 快門瞬間：一收到快門訊號就把那一格畫面鎖住 ----------
+// 不受使用者選姿勢花多久影響（緩衝只留 30 秒，鎖住的畫面不會被清掉）
+const pinned = new Map();   // 紀錄ID → { f, target }
+function pinShutter(sh) {
+  if (!sh.id || pinned.has(sh.id) || done.has(sh.id)) return;
+  const target = new Date(sh.clientTime).getTime() + (Number($('offset').value) || 0);
+  if (Date.now() - target < 600) return;           // 快門後的畫面還沒存進來，下一輪再鎖
+  const f = nearest(target);
+  if (!f || Math.abs(f.t - target) > MAX_GAP_MS) return;
+  pinned.set(sh.id, { f, target });
+  graceUntil = Math.max(graceUntil, Date.now() + 60000);   // 等照片上傳（最多 1 分鐘）
+  $('sPose').textContent = '已鎖定快門畫面，等待照片上傳…';
+}
+
 async function handleInner(it) {
   const offset = Number($('offset').value) || 0;
-  const target = new Date(it.clientTime).getTime() + offset;
-  const f = nearest(target);
+  const pin = pinned.get(it.id);
+  pinned.delete(it.id);
+  const target = pin ? pin.target : new Date(it.clientTime).getTime() + offset;
+  const f = pin ? pin.f : nearest(target);
   const dt = f ? f.t - target : null;
   if (!f || Math.abs(dt) > MAX_GAP_MS) {
     addLog(it, null, dt, buf.length && target < buf[0].t ? '太久以前，已不在緩衝內' : '找不到對應畫面（檢查時間校正）');

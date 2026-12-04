@@ -424,6 +424,14 @@ function takePhoto() {
     image: cv.toDataURL('image/jpeg', CONFIG.JPEG_QUALITY),
   };
 
+  // 按下快門的瞬間就通知側拍站（照片要等選完姿勢才上傳，會晚幾秒）
+  if (!TEST_MODE) {
+    fetch(CONFIG.ENDPOINT, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, keepalive: true,
+      body: JSON.stringify({ type: 'shutter', id: pending.id, session: SESSION, clientTime: pending.clientTime }),
+    }).catch(() => {});
+  }
+
   if (CONFIG.ASK_POSTURE) {
     document.getElementById('toast').style.display = 'none';
     document.getElementById('askThumb').src = pending.image;
