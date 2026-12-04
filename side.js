@@ -66,7 +66,7 @@ async function openCam(deviceId) {
 const cap = document.createElement('canvas');
 // ---------- 待機／側拍中 ----------
 // 有人掃 QR code（試算表回報 active > 0）才開始存畫面、跑 YOLO；沒人時待機
-let activeScans = 0, graceUntil = 0, wasCapturing = null;
+let activeScans = 0, remainSec = 0, graceUntil = 0, wasCapturing = null;
 function capturing() { return $('alwaysOn').checked || activeScans > 0 || Date.now() < graceUntil; }
 function updateMode() {
   const on = capturing();
@@ -75,7 +75,8 @@ function updateMode() {
     if (!on) { buf.length = 0; livePeople = []; $('sBuf').textContent = 0; drawGrid(); }
     document.querySelector('.stage').classList.toggle('idle', !on);
   }
-  setStat('dMode', on ? (activeScans > 0 ? `側拍中（${activeScans} 人掃碼）` : '側拍中') : '待機：等待有人掃 QR code', on ? 'ok' : '', 'sMode');
+  setStat('dMode', on ? (activeScans > 0 ? `側拍中（${activeScans} 人掃碼未拍，最多再等 ${remainSec} 秒）` : '側拍中') : '待機：等待有人掃 QR code', on ? 'ok' : '', 'sMode');
+  $('stopScan').style.display = activeScans > 0 ? '' : 'none';
 }
 
 function grabFrame() {
@@ -112,6 +113,7 @@ async function poll() {
     $('sPoll').textContent = new Date().toLocaleTimeString();
     const prev = activeScans;
     activeScans = j.active || 0;
+    remainSec = j.remainSec || 0;
     for (const sh of j.shutters || []) pinShutter(sh);
     if (prev > 0 && activeScans === 0) graceUntil = Date.now() + GRACE_MS;   // 剛拍完：保留畫面，等紀錄進來
     updateMode();
@@ -365,6 +367,12 @@ function drawGrid() {
 // ---------- 啟動 ----------
 let pollStarted = false;
 $('alwaysOn').onchange = updateMode;
+$('stopScan').onclick = async () => {   // 有人掃了碼卻沒拍：手動結束，回到待機
+  try {
+    await fetch(CONFIG.ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'clearScans' }) });
+  } catch (e) {}
+  activeScans = 0; graceUntil = 0; $('alwaysOn').checked = false; updateMode();
+};
 $('start').onclick = async () => {
   showErr('');
   if (!CONFIG.ENDPOINT) { showErr('config.js 裡的 ENDPOINT 是空的，側拍站需要上傳網址才能運作。'); return; }
