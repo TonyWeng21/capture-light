@@ -52,16 +52,16 @@ const I18N = {
     tag: 'CAPTURE LIGHT · 淡江建築 大四設計',
     title: '你會把鏡頭<br>對準哪裡？',
     youAreAt: '你現在在',
-    introText: '<p>這個裝置可以<strong>旋轉</strong>，邀請你和它互動一下：</p><ol><li>靠近裝置，<strong>站著、坐下或蹲低</strong>都可以。</li><li>轉動裝置，透過開口拍下<strong>你最想拍的一個畫面</strong>。</li></ol><p>當然，如果你想直接拍也可以。</p><p>每次掃描只能拍一張。</p>',
+    introText: '<p>這個裝置可以<strong>旋轉</strong>，邀請你和它互動一下：</p><ol><li>靠近裝置，<strong>站著、坐下或蹲低</strong>都可以。</li><li>轉動裝置，透過開口拍下<strong>你最想拍的一個畫面</strong>。</li></ol><p>當然，如果你想直接拍也可以。</p><p>每次掃描只能拍一張。</p><p class="small">📹 旁邊設有攝影機，掃描後會錄下你和裝置互動、拍照的過程。</p>',
     portraitTip: '請直拿手機拍攝',
     start: '開始',
     beforeTag: '開始之前',
     recordsTitle: '這次拍攝會記錄',
     rec1: '你拍下的照片',
     rec2: '按下快門時手機朝向的方向與仰角',
-    rec3: '旁邊的攝影機從你掃描 QR code 到按下快門的側面錄影（用來分析你和裝置互動、拍照的姿勢與身高）',
-    privacy: '資料只用於這個設計課程的研究，不會記錄你的姓名、聯絡方式或所在位置；側面影像只用於分析姿勢與互動，不會公開。你可以隨時關閉網頁停止參與。',
-    agree: '我同意，打開相機',
+    rec3: '<strong>側面錄影</strong>：旁邊的攝影機會從你掃描 QR code 開始錄影，直到你按下快門，並用程式辨識身體骨架，分析你和裝置互動、拍照的姿勢與身高',
+    privacy: '資料只用於這個設計課程的研究，不會記錄你的姓名、聯絡方式或所在位置；錄影只用於研究分析，不會公開。你可以隨時關閉網頁停止參與。',
+    agree: '我同意錄影，打開相機',
     decline: '先不要',
     permNote: '接下來手機會詢問「相機」與「動作與方向」的權限，請都按允許。',
     rotate: '請把手機轉成直的<br>再拍攝',
@@ -97,16 +97,16 @@ const I18N = {
     tag: 'CAPTURE LIGHT · TKU ARCHITECTURE · DESIGN STUDIO',
     title: 'Where would you<br>point your camera?',
     youAreAt: 'You are at',
-    introText: '<p>This installation can <strong>rotate</strong>. Feel free to interact with it:</p><ol><li>Come close. You can <strong>stand, sit or crouch</strong>.</li><li>Turn it, and through the opening take <strong>the one photo you most want to take</strong>.</li></ol><p>Of course, you can also just take the photo directly.</p><p>One photo per scan.</p>',
+    introText: '<p>This installation can <strong>rotate</strong>. Feel free to interact with it:</p><ol><li>Come close. You can <strong>stand, sit or crouch</strong>.</li><li>Turn it, and through the opening take <strong>the one photo you most want to take</strong>.</li></ol><p>Of course, you can also just take the photo directly.</p><p>One photo per scan.</p><p class="small">📹 A camera nearby records how you interact with the installation and take your photo after you scan.</p>',
     portraitTip: 'Please hold your phone upright',
     start: 'Start',
     beforeTag: 'BEFORE YOU START',
     recordsTitle: 'This session records',
     rec1: 'The photo you take',
     rec2: 'The direction and tilt of your phone when you press the shutter',
-    rec3: 'A side-view video from the camera nearby, from when you scan the QR code until you take the photo (used to study how you interact with the installation, your posture and height)',
-    privacy: 'The data is used only for research in this design course. We do not record your name, contact details or location, and the side-view footage is used only to analyze posture and interaction and will not be published. You can close this page at any time to stop.',
-    agree: 'I agree — open the camera',
+    rec3: '<strong>Side-view video</strong>: a camera nearby records from when you scan the QR code until you take the photo. Software then detects your body skeleton to study how you interact with the installation, your posture and height',
+    privacy: 'The data is used only for research in this design course. We do not record your name, contact details or location, and the video is used only for research analysis and will not be published. You can close this page at any time to stop.',
+    agree: 'I agree to be recorded — open the camera',
     decline: 'Not now',
     permNote: 'Your phone will ask for access to the “Camera” and “Motion & Orientation”. Please allow both.',
     rotate: 'Please turn your phone upright<br>to take the photo',
@@ -215,7 +215,16 @@ function setup() {
   document.getElementById('btnEn').addEventListener('click', () => { setLang('en'); show('intro'); });
   setLang('zh', false);   // 先填入預設文字
   try { if (sessionStorage.getItem(LANG_KEY)) setLang(sessionStorage.getItem(LANG_KEY)); } catch (e) {}
-  document.getElementById('btnDecline').addEventListener('click', () => show('intro'));
+  // 按「先不要」：通知側拍站停止錄影（這段影片會直接丟掉）
+  document.getElementById('btnDecline').addEventListener('click', () => {
+    if (!TEST_MODE) {
+      fetch(CONFIG.ENDPOINT, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, keepalive: true,
+        body: JSON.stringify({ type: 'scanCancel', session: SESSION }),
+      }).catch(() => {});
+    }
+    show('intro');
+  });
   document.getElementById('btnAgree').addEventListener('click', startCamera);
   document.getElementById('shutter').addEventListener('click', takePhoto);
   document.getElementById('btnSkip').addEventListener('click', () => finishShot(null));

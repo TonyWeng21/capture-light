@@ -105,11 +105,11 @@ function grabFrame(now, meta) {
 // 有 requestVideoFrameCallback（Chrome／Edge）就每一格新畫面觸發一次，否則用計時器
 function frameLoop() {
   if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
-    const cb = (now, meta) => { grabFrame(now, meta); video.requestVideoFrameCallback(cb); };
+    const cb = (now, meta) => { grabFrame(now, meta); drawRecFrames(); video.requestVideoFrameCallback(cb); };
     video.requestVideoFrameCallback(cb);
     return null;
   }
-  return setInterval(grabFrame, 1000 / FPS);
+  return setInterval(() => { grabFrame(); drawRecFrames(); }, 1000 / FPS);
 }
 
 // ---------- 對時：電腦時鐘和 Google 伺服器差多少 ----------
@@ -179,34 +179,68 @@ async function handle(it) {
   try { await handleInner(it); } finally { handling = false; }
 }
 // ---------- 全程錄影：有人掃碼就開始錄，收到快門訊號就停 ----------
-let rec = null;   // { mr, chunks, start, mime }
+// 同時錄三支：raw＝原始畫面、yolo＝畫面＋骨架（旁觀者臉打馬賽克）、skeleton＝黑底＋拍攝者骨架
+const VIDEO_KINDS = ['raw', 'yolo', 'skeleton'];
+const VW = 1280;   // 骨架影片的寬度
+const cvYolo = document.createElement('canvas'), cvSkel = document.createElement('canvas');
+let rec = null;    // { start, mime, tracks: { kind: { mr, chunks } } }
 function videoMime() {
   for (const m of ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']) {
     if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
   }
   return '';
 }
-function startRecording() {
-  if (!RECORD_VIDEO || rec || !stream || !window.MediaRecorder) return;
-  const mime = videoMime();
-  try {
-    const mr = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: VIDEO_BPS } : { videoBitsPerSecond: VIDEO_BPS });
-    const r = { mr, chunks: [], start: Date.now(), mime: mr.mimeType || mime || 'video/webm' };
-    mr.ondataavailable = (e) => { if (e.data && e.data.size) r.chunks.push(e.data); };
-    mr.start(1000);
-    rec = r;
-    $('sRec').textContent = '● 錄影中'; $('sRec').style.color = '#ef4444';
-  } catch (e) { console.warn('recorder', e); }
+// 每一格新畫面：畫出兩張骨架影片的畫面（用最新一次 YOLO 結果）
+function drawRecFrames() {
+  if (!rec || !video.videoWidth) return;
+  const W = VW, H = Math.round(VW * video.videoHeight / video.videoWidth);
+  for (const c of [cvYolo, cvSkel]) if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const shooter = pickShooter(livePeople, video.videoWidth / video.videoHeight);
+  const gy = cvYolo.getContext('2d');
+  gy.drawImage(video, 0, 0, W, H);
+  pixelateFaces(gy, video, livePeople, shooter);
+  for (const p of livePeople) if (p !== shooter) drawSkeleton(gy, p, W, H, 'rgba(255,255,255,.55)');
+  if (shooter) drawSkeleton(gy, shooter, W, H, '#3ecf8e');
+  const gs = cvSkel.getContext('2d');
+  gs.fillStyle = '#000'; gs.fillRect(0, 0, W, H);
+  if (shooter) drawSkeleton(gs, shooter, W, H, '#3ecf8e');
 }
-// 停止並回傳影片（discard=true 時直接丟掉）
+function startRecording() {
+  if (!RECORD_VIDEO || rec || !stream || !window.MediaRecorder || !video.videoWidth) return;
+  const mime = videoMime();
+  const r = { start: Date.now(), mime: mime || 'video/webm', tracks: {} };
+  rec = r;
+  drawRecFrames();
+  const sources = { raw: stream, yolo: cvYolo.captureStream(15), skeleton: cvSkel.captureStream(15) };
+  const bps = { raw: VIDEO_BPS, yolo: VIDEO_BPS, skeleton: 300000 };
+  for (const k of VIDEO_KINDS) {
+    try {
+      const mr = new MediaRecorder(sources[k], mime ? { mimeType: mime, videoBitsPerSecond: bps[k] } : { videoBitsPerSecond: bps[k] });
+      const t = { mr, chunks: [] };
+      mr.ondataavailable = (e) => { if (e.data && e.data.size) t.chunks.push(e.data); };
+      mr.start(1000);
+      r.tracks[k] = t;
+      if (mr.mimeType) r.mime = mr.mimeType;
+    } catch (e) { console.warn('recorder', k, e); }
+  }
+  $('sRec').textContent = '● 錄影中'; $('sRec').style.color = '#ef4444';
+}
+// 停止並回傳三支影片（discard=true 時直接丟掉）
 function stopRecording(discard) {
   const r = rec;
   rec = null;
   $('sRec').textContent = '—'; $('sRec').style.color = '';
   if (!r) return Promise.resolve(null);
-  return new Promise((res) => {
-    r.mr.onstop = () => res(discard ? null : { blob: new Blob(r.chunks, { type: r.mime }), start: r.start, end: Date.now(), mime: r.mime });
-    try { r.mr.stop(); } catch (e) { res(null); }
+  const end = Date.now();
+  const stops = Object.entries(r.tracks).map(([k, t]) => new Promise((res) => {
+    t.mr.onstop = () => res([k, discard ? null : new Blob(t.chunks, { type: r.mime })]);
+    try { t.mr.stop(); } catch (e) { res([k, null]); }
+  }));
+  return Promise.all(stops).then((list) => {
+    if (discard) return null;
+    const blobs = {};
+    for (const [k, b] of list) if (b && b.size) blobs[k] = b;
+    return { blobs, start: r.start, end, mime: r.mime };
   });
 }
 function recordingTick() {
@@ -217,20 +251,26 @@ function recordingTick() {
 }
 
 async function uploadVideo(recordId, v, shutterT) {
-  try {
-    if (v.blob.size > 30 * 1024 * 1024) { console.warn('video too large'); return; }
-    const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(v.blob); });
-    $('sRec').textContent = `上傳影片中（${(v.blob.size / 1048576).toFixed(1)} MB）…`;
-    const r = await fetch(CONFIG.ENDPOINT, {
-      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        type: 'sideVideo', recordId, video: dataUrl, ext: v.mime.includes('mp4') ? 'mp4' : 'webm',
-        durationSec: Math.round((v.end - v.start) / 100) / 10, shutterAtSec: Math.round((shutterT - v.start) / 100) / 10,
-      }),
-    });
-    const j = await r.json();
-    $('sRec').textContent = j.ok ? '影片已上傳' : '影片上傳失敗';
-  } catch (e) { $('sRec').textContent = '影片上傳失敗'; console.warn(e); }
+  const ext = v.mime.includes('mp4') ? 'mp4' : 'webm';
+  let okAll = true;
+  for (const k of VIDEO_KINDS) {
+    const b = v.blobs[k];
+    if (!b) continue;
+    try {
+      if (b.size > 30 * 1024 * 1024) { console.warn('video too large', k); okAll = false; continue; }
+      const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
+      $('sRec').textContent = `上傳影片 ${VIDEO_KINDS.indexOf(k) + 1}/3（${(b.size / 1048576).toFixed(1)} MB）…`;
+      const r = await fetch(CONFIG.ENDPOINT, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          type: 'sideVideo', kind: k, recordId, video: dataUrl, ext,
+          durationSec: Math.round((v.end - v.start) / 100) / 10, shutterAtSec: Math.round((shutterT - v.start) / 100) / 10,
+        }),
+      });
+      okAll = (await r.json()).ok === true && okAll;
+    } catch (e) { okAll = false; console.warn(e); }
+  }
+  $('sRec').textContent = okAll ? '影片已上傳（3 支）' : '部分影片上傳失敗';
 }
 
 // ---------- 快門瞬間：一收到快門訊號就把那一格畫面鎖住 ----------
@@ -353,6 +393,7 @@ function faceBox(p, W, H) {
 }
 function pixelateFaces(g, bmp, people, keep) {
   const W = g.canvas.width, H = g.canvas.height;
+  const SW = bmp.videoWidth || bmp.width, SH = bmp.videoHeight || bmp.height;
   const tmp = document.createElement('canvas'), tg = tmp.getContext('2d');
   for (const p of people || []) {
     if (p === keep) continue;
@@ -360,7 +401,7 @@ function pixelateFaces(g, bmp, people, keep) {
     x = Math.max(0, x); y = Math.max(0, y); w = Math.min(W - x, w); h = Math.min(H - y, h);
     if (w < 4 || h < 4) continue;
     tmp.width = 8; tmp.height = Math.max(2, Math.round(8 * h / w));   // 臉縮成 8 格寬再放大＝馬賽克
-    tg.drawImage(bmp, x * bmp.width / W, y * bmp.height / H, w * bmp.width / W, h * bmp.height / H, 0, 0, tmp.width, tmp.height);
+    tg.drawImage(bmp, x * SW / W, y * SH / H, w * SW / W, h * SH / H, 0, 0, tmp.width, tmp.height);
     g.imageSmoothingEnabled = false;
     g.drawImage(tmp, 0, 0, tmp.width, tmp.height, x, y, w, h);
     g.imageSmoothingEnabled = true;
@@ -471,8 +512,11 @@ function runPose(fn) { const p = poseChain.then(fn, fn); poseChain = p.catch(() 
 
 // 即時骨架：方便架設時確認人有沒有完整入鏡
 let liveBusy = false, livePeople = [], handling = false;
+let lastLive = 0;
 async function liveTick() {
-  if (!$('livePose').checked || !video.videoWidth || liveBusy || handling || document.hidden || !capturing()) return;
+  if (performance.now() - lastLive < (rec ? 0 : 500)) return;   // 錄影時盡量跑快一點，骨架影片比較順
+  if ((!$('livePose').checked && !rec) || !video.videoWidth || liveBusy || handling || document.hidden || !capturing()) return;
+  lastLive = performance.now();
   liveBusy = true;
   try {
     const t0 = performance.now();
@@ -547,7 +591,7 @@ $('start').onclick = async () => {
     await openCam($('cam').value);
   } catch (e) { showErr('打不開攝影機：' + e.message + '（請允許瀏覽器使用攝影機）'); return; }
   timers.forEach(clearInterval);
-  timers = [setInterval(liveTick, 500), setInterval(updateMode, 1000), setInterval(recordingTick, 500), setInterval(measureClock, 10 * 60 * 1000)];
+  timers = [setInterval(liveTick, 100), setInterval(updateMode, 1000), setInterval(recordingTick, 500), setInterval(measureClock, 10 * 60 * 1000)];
   if (!frameLoopStarted) { frameLoopStarted = true; const tm = frameLoop(); if (tm) timers.push(tm); }
   measureClock();
   $('sPose').textContent = '載入模型中…';
