@@ -11,7 +11,10 @@ const SEQ_AFTER_MS = 1000;    // 骨架序列：快門後幾毫秒
 const FRAME_WIDTH = 1280;     // 存下來的畫面寬度
 const POLL_ACTIVE_MS = 1000;   // 有人掃碼時：多久檢查一次新紀錄
 const POLL_IDLE_MS = 4000;     // 待機時：多久檢查一次有沒有人掃碼（太頻繁可能被 Google 限流）
-const GRACE_MS = 8000;         // 拍完後再多側拍幾秒才回到待機
+const GRACE_MS = 8000;
+const RECORD_VIDEO = true;      // 掃碼後全程錄影，直到按下快門（存到雲端 CaptureLight_side_video）
+const VIDEO_BPS = 1000000;     // 影片位元率（1 Mbps：一分鐘約 7.5 MB）
+const VIDEO_MAX_SEC = 240;     // 單段最長 4 分鐘，超過就重新開始         // 拍完後再多側拍幾秒才回到待機
 const MAX_GAP_MS = 2000;      // 找不到 2 秒內的畫面就當作沒拍到
 
 const $ = (id) => document.getElementById(id);
@@ -175,6 +178,61 @@ async function handle(it) {
   handling = true;
   try { await handleInner(it); } finally { handling = false; }
 }
+// ---------- 全程錄影：有人掃碼就開始錄，收到快門訊號就停 ----------
+let rec = null;   // { mr, chunks, start, mime }
+function videoMime() {
+  for (const m of ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return '';
+}
+function startRecording() {
+  if (!RECORD_VIDEO || rec || !stream || !window.MediaRecorder) return;
+  const mime = videoMime();
+  try {
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: VIDEO_BPS } : { videoBitsPerSecond: VIDEO_BPS });
+    const r = { mr, chunks: [], start: Date.now(), mime: mr.mimeType || mime || 'video/webm' };
+    mr.ondataavailable = (e) => { if (e.data && e.data.size) r.chunks.push(e.data); };
+    mr.start(1000);
+    rec = r;
+    $('sRec').textContent = '● 錄影中'; $('sRec').style.color = '#ef4444';
+  } catch (e) { console.warn('recorder', e); }
+}
+// 停止並回傳影片（discard=true 時直接丟掉）
+function stopRecording(discard) {
+  const r = rec;
+  rec = null;
+  $('sRec').textContent = '—'; $('sRec').style.color = '';
+  if (!r) return Promise.resolve(null);
+  return new Promise((res) => {
+    r.mr.onstop = () => res(discard ? null : { blob: new Blob(r.chunks, { type: r.mime }), start: r.start, end: Date.now(), mime: r.mime });
+    try { r.mr.stop(); } catch (e) { res(null); }
+  });
+}
+function recordingTick() {
+  if (!RECORD_VIDEO) return;
+  if (activeScans > 0 && !rec) startRecording();
+  if (rec && Date.now() - rec.start > VIDEO_MAX_SEC * 1000) { stopRecording(true); startRecording(); }   // 太長：重新開始
+  if (rec && !capturing()) stopRecording(true);   // 沒人拍就結束：丟掉
+}
+
+async function uploadVideo(recordId, v, shutterT) {
+  try {
+    if (v.blob.size > 30 * 1024 * 1024) { console.warn('video too large'); return; }
+    const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(v.blob); });
+    $('sRec').textContent = `上傳影片中（${(v.blob.size / 1048576).toFixed(1)} MB）…`;
+    const r = await fetch(CONFIG.ENDPOINT, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        type: 'sideVideo', recordId, video: dataUrl, ext: v.mime.includes('mp4') ? 'mp4' : 'webm',
+        durationSec: Math.round((v.end - v.start) / 100) / 10, shutterAtSec: Math.round((shutterT - v.start) / 100) / 10,
+      }),
+    });
+    const j = await r.json();
+    $('sRec').textContent = j.ok ? '影片已上傳' : '影片上傳失敗';
+  } catch (e) { $('sRec').textContent = '影片上傳失敗'; console.warn(e); }
+}
+
 // ---------- 快門瞬間：一收到快門訊號就把那一格畫面鎖住 ----------
 // 不受使用者選姿勢花多久影響（緩衝只留 30 秒，鎖住的畫面不會被清掉）
 const pinned = new Map();   // 紀錄ID → { f, target }
@@ -184,8 +242,11 @@ function pinShutter(sh) {
   if (Date.now() - target < 600) return;           // 快門後的畫面還沒存進來，下一輪再鎖
   const f = nearest(target);
   if (!f || Math.abs(f.t - target) > MAX_GAP_MS) return;
-  pinned.set(sh.id, { f, target });
+  const pin = { f, target, videoP: null };
+  pinned.set(sh.id, pin);
   graceUntil = Math.max(graceUntil, Date.now() + 60000);   // 等照片上傳（最多 1 分鐘）
+  // 錄影停在這裡；如果還有其他人掃碼未拍，馬上開始下一段
+  if (rec) pin.videoP = stopRecording(false).then((v) => { if (activeScans > 0) startRecording(); return v; });
   $('sPose').textContent = '已鎖定快門畫面，等待照片上傳…';
 }
 
@@ -232,6 +293,10 @@ async function handleInner(it) {
     } catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
   }
   addLog(it, { bmp, person, pose }, dt, ok ? null : '上傳失敗');
+  // 全程錄影（照片紀錄進來後才上傳，才找得到要寫入的那一列）
+  let video = pin && pin.videoP ? await pin.videoP : null;
+  if (!video && rec && RECORD_VIDEO) video = await stopRecording(false);   // 沒收到快門訊號時的備案
+  if (video && ok) uploadVideo(it.id, video, target);
   if (ok) { remember(it.id); $('sCount').textContent = ++count; }
 }
 
@@ -482,7 +547,7 @@ $('start').onclick = async () => {
     await openCam($('cam').value);
   } catch (e) { showErr('打不開攝影機：' + e.message + '（請允許瀏覽器使用攝影機）'); return; }
   timers.forEach(clearInterval);
-  timers = [setInterval(liveTick, 500), setInterval(updateMode, 1000), setInterval(measureClock, 10 * 60 * 1000)];
+  timers = [setInterval(liveTick, 500), setInterval(updateMode, 1000), setInterval(recordingTick, 500), setInterval(measureClock, 10 * 60 * 1000)];
   if (!frameLoopStarted) { frameLoopStarted = true; const tm = frameLoop(); if (tm) timers.push(tm); }
   measureClock();
   $('sPose').textContent = '載入模型中…';
