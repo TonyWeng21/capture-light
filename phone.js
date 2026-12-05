@@ -52,7 +52,7 @@ const I18N = {
     tag: 'CAPTURE LIGHT · 淡江建築 大四設計',
     title: '你會把鏡頭<br>對準哪裡？',
     youAreAt: '你現在在',
-    introText: '請透過眼前這個開口，用手機拍下<strong>你最想拍的一個畫面</strong>。<br>每次掃描只能拍一張。',
+    introText: '<p>這個裝置可以<strong>旋轉</strong>，邀請你和它互動一下：</p><ol><li>靠近裝置，<strong>站著、坐下或蹲低</strong>都可以。</li><li>轉動裝置，透過開口拍下<strong>你最想拍的一個畫面</strong>。</li></ol><p>當然，如果你想直接拍也可以。</p><p>每次掃描只能拍一張。</p>',
     portraitTip: '請直拿手機拍攝',
     start: '開始',
     beforeTag: '開始之前',
@@ -87,7 +87,7 @@ const I18N = {
     tag: 'CAPTURE LIGHT · TKU ARCHITECTURE · DESIGN STUDIO',
     title: 'Where would you<br>point your camera?',
     youAreAt: 'You are at',
-    introText: 'Look through the opening in front of you and take <strong>the one photo you most want to take</strong>.<br>One photo per scan.',
+    introText: '<p>This installation can <strong>rotate</strong>. Feel free to interact with it:</p><ol><li>Come close. You can <strong>stand, sit or crouch</strong>.</li><li>Turn it, and through the opening take <strong>the one photo you most want to take</strong>.</li></ol><p>Of course, you can also just take the photo directly.</p><p>One photo per scan.</p>',
     portraitTip: 'Please hold your phone upright',
     start: 'Start',
     beforeTag: 'BEFORE YOU START',
@@ -122,9 +122,9 @@ function pointName() {
   if (LANG === 'en') return POINTS_EN[POINT] || `${t('pointPrefix')} ${POINT}`;
   return (CONFIG.POINTS && CONFIG.POINTS[POINT]) || `${t('pointPrefix')} ${POINT}`;
 }
-function setLang(l) {
+function setLang(l, save = true) {
   LANG = l === 'en' ? 'en' : 'zh';
-  try { sessionStorage.setItem(LANG_KEY, LANG); } catch (e) {}
+  if (save) try { sessionStorage.setItem(LANG_KEY, LANG); } catch (e) {}
   document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-Hant';
   document.title = t('pageTitle');
   for (const el of document.querySelectorAll('[data-i18n]')) el.innerHTML = t(el.dataset.i18n);
@@ -176,6 +176,7 @@ function setup() {
   document.getElementById('btnStart').addEventListener('click', () => show('consent'));
   document.getElementById('btnZh').addEventListener('click', () => { setLang('zh'); show('intro'); });
   document.getElementById('btnEn').addEventListener('click', () => { setLang('en'); show('intro'); });
+  setLang('zh', false);   // 先填入預設文字
   try { if (sessionStorage.getItem(LANG_KEY)) setLang(sessionStorage.getItem(LANG_KEY)); } catch (e) {}
   document.getElementById('btnDecline').addEventListener('click', () => show('intro'));
   document.getElementById('btnAgree').addEventListener('click', startCamera);

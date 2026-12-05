@@ -83,6 +83,9 @@
     .sheet h3 { font-size: 18px; margin: 14px 0 10px; }
     .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .choices button { padding: 14px 0; font-size: 16px; border-radius: 12px; border: 1px solid #1d1d1b; background: #fff; color: #1d1d1b; }
+    .steps ol { margin: 4px 0 16px; padding-left: 1.4em; }
+    .steps li { font-size: 15px; line-height: 1.7; margin-bottom: 8px; }
+    .steps p { margin-bottom: 8px; }
     .skip { margin-top: 10px; background: none; border: 0; color: #6f6a60; font-size: 14px; width: 100%; padding: 8px; }
 
     /* 測試模式結果 */
@@ -112,7 +115,7 @@
       <div class="tag" data-i18n="tag">CAPTURE LIGHT · 淡江建築 大四設計</div>
       <h1 data-i18n="title">你會把鏡頭<br>對準哪裡？</h1>
       <p><span data-i18n="youAreAt">你現在在</span> <span class="chip" id="pointLabel">A</span><span class="chip" id="openingLabel"></span></p>
-      <p data-i18n="introText">請透過眼前這個開口，用手機拍下<strong>你最想拍的一個畫面</strong>。<br>每次掃描只能拍一張。</p>
+      <div class="steps" data-i18n="introText"></div>
       <p class="portraitTip" id="portraitTip">
         <svg width="16" height="22" viewBox="0 0 16 22" aria-hidden="true"><rect x="1" y="1" width="14" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><line x1="6" y1="17.5" x2="10" y2="17.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <span data-i18n="portraitTip">請直拿手機拍攝</span>
@@ -184,6 +187,6 @@
   </section>
 
   <div id="toast"></div>
-  <script src="phone.js?v=12"></script>
+  <script src="phone.js?v=13"></script>
 </body>
 </html>
