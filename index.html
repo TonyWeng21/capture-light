@@ -86,6 +86,10 @@
     .steps ol { margin: 4px 0 16px; padding-left: 1.4em; }
     .steps li { font-size: 15px; line-height: 1.7; margin-bottom: 8px; }
     .steps p { margin-bottom: 8px; }
+    #follow { margin-top: 28px; padding-top: 22px; border-top: 1px solid #d8d2c6; }
+    .followLead { font-size: 14.5px; color: #4a463f; }
+    #followInput { width: 100%; font-size: 16px; padding: 14px; border: 1px solid #1d1d1b; border-radius: 12px; background: #fff; color: #1d1d1b; margin-top: 6px; }
+    #followDone { margin-top: 28px; padding-top: 22px; border-top: 1px solid #d8d2c6; font-weight: 600; }
     .skip { margin-top: 10px; background: none; border: 0; color: #6f6a60; font-size: 14px; width: 100%; padding: 8px; }
 
     /* 測試模式結果 */
@@ -180,13 +184,22 @@
     <div class="page">
       <div class="tag">CAPTURE LIGHT</div>
       <h1 data-i18n="doneTitle">已記錄，謝謝你！</h1>
-      <img id="doneThumb" alt="" style="display:none;width:100%;max-width:360px;border-radius:12px;margin:8px 0 16px">
+      <img id="doneThumb" alt="" style="display:none;width:100%;max-width:200px;border-radius:12px;margin:4px 0 14px">
       <p id="doneNote" data-i18n="doneNote">你拍下的畫面已經收到了。</p>
       <p class="small" data-i18n="doneSmall">每次掃描只能拍一張。如果想再拍一次，請重新掃描 QR code。</p>
+
+      <div id="follow">
+        <p class="followLead" data-i18n="followText">如果想知道這個設計後來的樣子，可以留下 Email，完成後寄給你。<br>不留也完全沒關係。</p>
+        <input id="followInput" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="120" data-i18n-ph="followPh" placeholder="你的 Email（選填）">
+        <button class="btn ghost" id="btnFollow" data-i18n="followBtn">完成後寄給我</button>
+        <button class="skip" id="btnNoFollow" data-i18n="followNo">不用了，謝謝</button>
+        <p class="small" data-i18n="followPrivacy">Email 只用來寄送這個設計的後續成果，不會公開，也不會和你拍的照片放在一起。</p>
+      </div>
+      <p id="followDone" data-i18n="followThanks" style="display:none">收到了，謝謝！設計完成後會通知你。</p>
     </div>
   </section>
 
   <div id="toast"></div>
-  <script src="phone.js?v=13"></script>
+  <script src="phone.js?v=15"></script>
 </body>
 </html>

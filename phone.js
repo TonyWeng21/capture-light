@@ -73,6 +73,16 @@ const I18N = {
     doneTitle: '已記錄，謝謝你！',
     doneNote: '你拍下的畫面已經收到了。',
     doneSmall: '每次掃描只能拍一張。如果想再拍一次，請重新掃描 QR code。',
+    followText: '如果想知道這個設計後來的樣子，可以留下 Email，完成後寄給你。<br>不留也完全沒關係。',
+    followPh: '你的 Email（選填）',
+    followBtn: '完成後寄給我',
+    followNo: '不用了，謝謝',
+    followPrivacy: 'Email 只用來寄送這個設計的後續成果，不會公開，也不會和你拍的照片放在一起。',
+    followThanks: '收到了，謝謝！設計完成後會寄給你。',
+    followEmpty: '請輸入 Email',
+    followBad: '這個 Email 格式好像不太對，再確認一下',
+    followFail: '傳送失敗，請稍後再試一次',
+    followSkipped: '好的，謝謝你的參與！',
     offlineNote: '網路不穩，照片已先存在手機裡，下次打開這個網頁時會自動補傳。',
     uploading: '上傳中…',
     noMotion: '沒有方向權限：仍可拍照，但不會記錄方向',
@@ -108,6 +118,16 @@ const I18N = {
     doneTitle: 'Recorded — thank you!',
     doneNote: 'We have received your photo.',
     doneSmall: 'One photo per scan. To take another one, please scan the QR code again.',
+    followText: 'If you would like to see how this design turns out, you can leave your email and we will send it to you when it is finished.<br>It is completely fine to skip this.',
+    followPh: 'Your email (optional)',
+    followBtn: 'Send it to me',
+    followNo: 'No thanks',
+    followPrivacy: 'Your email is used only to send the outcome of this design. It will not be published or stored with your photo.',
+    followThanks: 'Got it — thank you! We will email you when the design is finished.',
+    followEmpty: 'Please enter your email',
+    followBad: 'This email does not look right. Please check it.',
+    followFail: 'Could not send. Please try again later.',
+    followSkipped: 'Okay — thank you for taking part!',
     offlineNote: 'The connection is unstable. Your photo is saved on your phone and will upload automatically the next time you open this page.',
     uploading: 'Uploading…',
     noMotion: 'No motion access: you can still take a photo, but the direction will not be recorded',
@@ -128,6 +148,7 @@ function setLang(l, save = true) {
   document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-Hant';
   document.title = t('pageTitle');
   for (const el of document.querySelectorAll('[data-i18n]')) el.innerHTML = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll('[data-i18n-ph]')) el.placeholder = t(el.dataset.i18nPh);
   document.getElementById('pointLabel').textContent = pointName();
   for (const b of document.querySelectorAll('#choices button')) {
     b.textContent = LANG === 'en' ? (POSTURE_EN[b.dataset.value] || b.dataset.value) : b.dataset.value;
@@ -174,6 +195,12 @@ function setup() {
 
   // 用原生 click：iPhone 只在 click 裡允許要求權限
   document.getElementById('btnStart').addEventListener('click', () => show('consent'));
+  document.getElementById('btnFollow').addEventListener('click', sendFollowup);
+  document.getElementById('btnNoFollow').addEventListener('click', () => {
+    try { sessionStorage.setItem('cl_follow_sent', 'skip'); } catch (e) {}
+    followSent(true);
+  });
+  try { const fs = sessionStorage.getItem('cl_follow_sent'); if (fs) followSent(fs === 'skip'); } catch (e) {}
   document.getElementById('btnZh').addEventListener('click', () => { setLang('zh'); show('intro'); });
   document.getElementById('btnEn').addEventListener('click', () => { setLang('en'); show('intro'); });
   setLang('zh', false);   // 先填入預設文字
@@ -193,6 +220,34 @@ function setup() {
   try { done = Date.now() - Number(sessionStorage.getItem(DONE_KEY) || 0) < 3 * 60 * 1000; } catch (e) {}
   if (done) { showDone(false); return; }
   pingScan();
+}
+
+// 想知道後續：留下 Email（選填，另存一個工作表）
+function followSent(skipped) {
+  document.getElementById('follow').style.display = 'none';
+  const d = document.getElementById('followDone');
+  d.innerHTML = t(skipped ? 'followSkipped' : 'followThanks');
+  d.style.display = 'block';
+}
+async function sendFollowup() {
+  const v = document.getElementById('followInput').value.trim();
+  if (!v) { toast(t('followEmpty')); return; }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { toast(t('followBad'), 2400); return; }
+  const btn = document.getElementById('btnFollow');
+  btn.disabled = true;
+  let ok = TEST_MODE;
+  if (!TEST_MODE) {
+    try {
+      const r = await fetch(CONFIG.ENDPOINT, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ type: 'followup', email: v, lang: LANG, point: POINT }),
+      });
+      ok = (await r.json()).ok === true;
+    } catch (e) { ok = false; }
+  }
+  btn.disabled = false;
+  if (ok) { try { sessionStorage.setItem('cl_follow_sent', '1'); } catch (e) {} followSent(); }
+  else toast(t('followFail'), 2600);
 }
 
 // 通知側拍站：有人掃了 QR code
