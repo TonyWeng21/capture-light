@@ -14,7 +14,7 @@ let poseWorker = null, poseSeq = 0;
 const poseWait = new Map();
 function poseCall(msg, transfer) {
   if (!poseWorker) {
-    poseWorker = new Worker('pose-worker.js?v=18');
+    poseWorker = new Worker('pose-worker.js?v=23');
     poseWorker.onmessage = (e) => { const r = poseWait.get(e.data.id); if (r) { poseWait.delete(e.data.id); e.data.ok ? r[0](e.data) : r[1](new Error(e.data.error)); } };
   }
   return new Promise((res, rej) => { const id = ++poseSeq; poseWait.set(id, [res, rej]); poseWorker.postMessage({ ...msg, id }, transfer || []); });

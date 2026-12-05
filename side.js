@@ -4,13 +4,13 @@
 // 挑出「手機按下快門那一刻」最接近的畫面，上傳並寫回同一列。
 
 const BUFFER_SEC = 30;        // 記憶體保留幾秒的畫面
-const FPS = 10;               // 每秒存幾張（骨架動圖需要比較密）
+const FPS = 15;               // 每秒存幾張（越密，快門那一格越準）
 const SAVE_SEQUENCE = false;  // true：另存快門前後的骨架序列 JSON 與骨架動圖 GIF；false：只存快門那一刻
 const SEQ_BEFORE_MS = 3000;   // 骨架序列：快門前幾毫秒
 const SEQ_AFTER_MS = 1000;    // 骨架序列：快門後幾毫秒
 const FRAME_WIDTH = 1280;     // 存下來的畫面寬度
 const POLL_ACTIVE_MS = 1000;   // 有人掃碼時：多久檢查一次新紀錄
-const POLL_IDLE_MS = 2000;     // 待機時：多久檢查一次有沒有人掃碼
+const POLL_IDLE_MS = 4000;     // 待機時：多久檢查一次有沒有人掃碼（太頻繁可能被 Google 限流）
 const GRACE_MS = 8000;         // 拍完後再多側拍幾秒才回到待機
 const MAX_GAP_MS = 2000;      // 找不到 2 秒內的畫面就當作沒拍到
 
@@ -79,18 +79,58 @@ function updateMode() {
   $('stopScan').style.display = activeScans > 0 ? '' : 'none';
 }
 
-function grabFrame() {
+// 每一格用「攝影機實際拍下的時間」當時間戳（扣掉 USB 傳輸與瀏覽器延遲，約 0.1～0.3 秒）
+let lastGrab = 0;
+function grabFrame(now, meta) {
   if (!video.videoWidth || !capturing()) return;
-  const t = Date.now();
+  const perfNow = performance.now();
+  const capPerf = meta && (meta.captureTime || meta.presentationTime) ? (meta.captureTime || meta.presentationTime) : perfNow;
+  if (capPerf - lastGrab < 1000 / FPS - 5) return;
+  lastGrab = capPerf;
+  const t = Date.now() - (perfNow - capPerf);
   cap.width = FRAME_WIDTH;
   cap.height = Math.round(FRAME_WIDTH * video.videoHeight / video.videoWidth);
   cap.getContext('2d').drawImage(video, 0, 0, cap.width, cap.height);
   cap.toBlob((b) => {
     if (!b) return;
     buf.push({ t, blob: b });
+    buf.sort((x, y) => x.t - y.t);
     while (buf.length && buf[0].t < Date.now() - BUFFER_SEC * 1000) buf.shift();
     $('sBuf').textContent = buf.length ? Math.round((buf[buf.length - 1].t - buf[0].t) / 1000) : 0;
   }, 'image/jpeg', 0.85);
+}
+// 有 requestVideoFrameCallback（Chrome／Edge）就每一格新畫面觸發一次，否則用計時器
+function frameLoop() {
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    const cb = (now, meta) => { grabFrame(now, meta); video.requestVideoFrameCallback(cb); };
+    video.requestVideoFrameCallback(cb);
+    return null;
+  }
+  return setInterval(grabFrame, 1000 / FPS);
+}
+
+// ---------- 對時：電腦時鐘和 Google 伺服器差多少 ----------
+// 手機的時間通常很準；電腦（尤其 Windows）常常慢或快 1 秒以上，會讓側拍抓錯格
+let pcOffset = null;   // Google 時間 − 電腦時間（ms）
+async function measureClock() {
+  let best = null;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const t0 = Date.now();
+      const j = await (await fetch(CONFIG.ENDPOINT + '?action=time&r=' + Math.random())).json();
+      const t1 = Date.now();
+      if (!j.ok || !j.now) continue;
+      const est = { rtt: t1 - t0, off: j.now - (t0 + t1) / 2 };
+      if (!best || est.rtt < best.rtt) best = est;
+    } catch (e) {}
+  }
+  if (!best) { $('sClock').textContent = '無法對時'; return; }
+  pcOffset = Math.round(best.off);
+  const err = Math.round(best.rtt / 2);
+  const bad = Math.abs(pcOffset) > Math.max(400, err);
+  $('sClock').textContent = `電腦比標準時間${pcOffset > 0 ? '慢' : '快'} ${Math.abs(pcOffset)} ms（±${err}）` + (bad ? '　⚠️ 建議校時' : '　正常');
+  $('sClock').style.color = bad ? '#f5a524' : '';
+  $('applyClock').style.display = bad ? '' : 'none';
 }
 
 function nearest(t) {
@@ -155,7 +195,7 @@ async function handleInner(it) {
   pinned.delete(it.id);
   const target = pin ? pin.target : new Date(it.clientTime).getTime() + offset;
   const f = pin ? pin.f : nearest(target);
-  const dt = f ? f.t - target : null;
+  const dt = f ? Math.round(f.t - target) : null;
   if (!f || Math.abs(dt) > MAX_GAP_MS) {
     addLog(it, null, dt, buf.length && target < buf[0].t ? '太久以前，已不在緩衝內' : '找不到對應畫面（檢查時間校正）');
     remember(it.id);
@@ -169,7 +209,8 @@ async function handleInner(it) {
     person = pickShooter(people, bmp.width / bmp.height);
     if (person) pose = analyzePose(person, bmp.width / bmp.height, getCalib());
   } catch (e) { console.warn('pose failed', e); }
-  const dataUrl = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f.blob); });
+  // 上傳前把「不是拍攝者」的人臉打馬賽克（旁觀路人沒有同意被拍）
+  const dataUrl = anonymized(bmp, people, person);
   const yoloUrl = annotate(bmp, person, pose, people);
   // 快門前後的骨架序列 ＋ 骨架動圖
   let seq = null, gif = null;
@@ -218,11 +259,51 @@ function addLog(it, shot, dt, err) {
 }
 
 // 畫上骨架與數據的側拍圖（另存一份到雲端）
+// ---------- 旁觀者人臉馬賽克 ----------
+function faceBox(p, W, H) {
+  const K = p.kps, pts = [0, 1, 2, 3, 4].filter((i) => K[i][2] > 0.3).map((i) => [K[i][0] * W, K[i][1] * H]);
+  const bw = (p.box[2] - p.box[0]) * W, bh = (p.box[3] - p.box[1]) * H;
+  let cx, cy, s;
+  if (pts.length) {
+    const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+    cx = (Math.min(...xs) + Math.max(...xs)) / 2; cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const sh = K[5][2] > 0.3 && K[6][2] > 0.3 ? Math.hypot((K[5][0] - K[6][0]) * W, (K[5][1] - K[6][1]) * H) : 0;
+    s = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), sh * 0.75, bw * 0.35) * 1.6;
+  } else {      // 沒抓到臉部關節：用人框上方
+    cx = (p.box[0] + p.box[2]) / 2 * W; s = Math.min(bw * 0.6, bh * 0.25); cy = p.box[1] * H + s * 0.5;
+  }
+  return [cx - s / 2, cy - s * 0.6, s, s * 1.2];
+}
+function pixelateFaces(g, bmp, people, keep) {
+  const W = g.canvas.width, H = g.canvas.height;
+  const tmp = document.createElement('canvas'), tg = tmp.getContext('2d');
+  for (const p of people || []) {
+    if (p === keep) continue;
+    let [x, y, w, h] = faceBox(p, W, H);
+    x = Math.max(0, x); y = Math.max(0, y); w = Math.min(W - x, w); h = Math.min(H - y, h);
+    if (w < 4 || h < 4) continue;
+    tmp.width = 8; tmp.height = Math.max(2, Math.round(8 * h / w));   // 臉縮成 8 格寬再放大＝馬賽克
+    tg.drawImage(bmp, x * bmp.width / W, y * bmp.height / H, w * bmp.width / W, h * bmp.height / H, 0, 0, tmp.width, tmp.height);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(tmp, 0, 0, tmp.width, tmp.height, x, y, w, h);
+    g.imageSmoothingEnabled = true;
+  }
+}
+function anonymized(bmp, people, keep) {
+  const c = document.createElement('canvas');
+  c.width = bmp.width; c.height = bmp.height;
+  const g = c.getContext('2d');
+  g.drawImage(bmp, 0, 0);
+  pixelateFaces(g, bmp, people, keep);
+  return c.toDataURL('image/jpeg', 0.9);
+}
+
 function annotate(bmp, person, pose, people) {
   const c = document.createElement('canvas');
   c.width = bmp.width; c.height = bmp.height;
   const g = c.getContext('2d');
   g.drawImage(bmp, 0, 0);
+  pixelateFaces(g, bmp, people, person);
   const cal = getCalib();
   if (cal) { g.strokeStyle = '#f5a524'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, cal.groundY * c.height); g.lineTo(c.width, cal.groundY * c.height); g.stroke(); }
   for (const p of people || []) if (p !== person) drawSkeleton(g, p, c.width, c.height, 'rgba(255,255,255,.55)');
@@ -365,8 +446,12 @@ function drawGrid() {
 }
 
 // ---------- 啟動 ----------
-let pollStarted = false;
+let pollStarted = false, frameLoopStarted = false;
 $('alwaysOn').onchange = updateMode;
+// 一鍵補正：把電腦和標準時間的差，填進「時間校正」
+$('applyClock').onclick = () => { if (pcOffset != null) { $('offset').value = -pcOffset; localStorage.setItem('cl_side_offset', String(-pcOffset)); } };
+$('offset').onchange = () => localStorage.setItem('cl_side_offset', $('offset').value);
+if (localStorage.getItem('cl_side_offset')) $('offset').value = localStorage.getItem('cl_side_offset');
 $('stopScan').onclick = async () => {   // 有人掃了碼卻沒拍：手動結束，回到待機
   try {
     await fetch(CONFIG.ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ type: 'clearScans' }) });
@@ -385,7 +470,9 @@ $('start').onclick = async () => {
     await openCam($('cam').value);
   } catch (e) { showErr('打不開攝影機：' + e.message + '（請允許瀏覽器使用攝影機）'); return; }
   timers.forEach(clearInterval);
-  timers = [setInterval(grabFrame, 1000 / FPS), setInterval(liveTick, 500), setInterval(updateMode, 1000)];
+  timers = [setInterval(liveTick, 500), setInterval(updateMode, 1000), setInterval(measureClock, 10 * 60 * 1000)];
+  if (!frameLoopStarted) { frameLoopStarted = true; const tm = frameLoop(); if (tm) timers.push(tm); }
+  measureClock();
   $('sPose').textContent = '載入模型中…';
   loadPose().then(() => { $('sPose').textContent = '已載入'; }).catch((e) => { $('sPose').textContent = '載入失敗：' + e.message; });
   if (!pollStarted) { pollStarted = true; pollLoop(); }

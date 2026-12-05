@@ -156,6 +156,15 @@ function setLang(l, save = true) {
 }
 
 // ---------------------------------------------------------------
+// LINE／IG／FB 等 App 內建瀏覽器常常不能用網頁相機
+// LINE 可以加上 openExternalBrowser=1 直接跳到手機預設瀏覽器；其他 App 顯示提示
+const UA = navigator.userAgent || '';
+const IN_APP = /\bLine\/|Instagram|FBAN|FBAV|FB_IAB|MicroMessenger|Messenger|Barcelona|Threads|KAKAOTALK|TikTok|musical_ly/i.test(UA);
+if (/\bLine\//i.test(UA) && !/openExternalBrowser=1/.test(location.search)) {
+  location.replace(location.href + (location.search ? '&' : '?') + 'openExternalBrowser=1');
+}
+
+// ---------------------------------------------------------------
 function setup() {
   const c = createCanvas(windowWidth, windowHeight);
   c.parent('cameraView');
@@ -166,6 +175,7 @@ function setup() {
   // 介紹頁只顯示觀測點名稱，不顯示開口標籤（開口仍會記錄在資料裡）
   document.getElementById('openingLabel').style.display = 'none';
   if (TEST_MODE) document.getElementById('testNote').style.display = 'block';
+  if (IN_APP) document.getElementById('inappNote').style.display = 'block';
   if (!CONFIG.PORTRAIT_ONLY) document.getElementById('portraitTip').style.display = 'none';
 
   // 姿勢選項
