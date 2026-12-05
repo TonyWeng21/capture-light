@@ -212,6 +212,7 @@ async function handleInner(it) {
   // 上傳前把「不是拍攝者」的人臉打馬賽克（旁觀路人沒有同意被拍）
   const dataUrl = anonymized(bmp, people, person);
   const yoloUrl = annotate(bmp, person, pose, people);
+  const skelUrl = skeletonOnly(bmp, person);
   // 快門前後的骨架序列 ＋ 骨架動圖
   let seq = null, gif = null;
   if (SAVE_SEQUENCE) try {
@@ -225,7 +226,7 @@ async function handleInner(it) {
       const r = await fetch(CONFIG.ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ type: 'side', recordId: it.id, image: dataUrl, dtMs: dt, frameTime: new Date(f.t).toISOString(), pose, imageYolo: yoloUrl, sequence: seq, gif }),
+        body: JSON.stringify({ type: 'side', recordId: it.id, image: dataUrl, dtMs: dt, frameTime: new Date(f.t).toISOString(), pose, imageYolo: yoloUrl, imageSkeleton: skelUrl, sequence: seq, gif }),
       });
       ok = (await r.json()).ok === true;
     } catch (e) { await new Promise((r) => setTimeout(r, 1500)); }
@@ -259,6 +260,17 @@ function addLog(it, shot, dt, err) {
 }
 
 // 畫上骨架與數據的側拍圖（另存一份到雲端）
+// 只有拍攝者的綠色骨架、黑色背景、沒有文字（同樣大小，方便疊圖）
+function skeletonOnly(bmp, person) {
+  if (!person) return null;
+  const c = document.createElement('canvas');
+  c.width = bmp.width; c.height = bmp.height;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+  drawSkeleton(g, person, c.width, c.height, '#3ecf8e');
+  return c.toDataURL('image/png');
+}
+
 // ---------- 旁觀者人臉馬賽克 ----------
 function faceBox(p, W, H) {
   const K = p.kps, pts = [0, 1, 2, 3, 4].filter((i) => K[i][2] > 0.3).map((i) => [K[i][0] * W, K[i][1] * H]);
