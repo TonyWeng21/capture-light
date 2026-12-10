@@ -25,6 +25,7 @@
   .hint { font-size:13px; color:#9a9a9a; }
   .tag { display:inline-block; background:var(--red); color:#fff; font-size:12px; padding:2px 8px; border-radius:3px; margin-right:6px; }
   label.sw { font-size:13px; color:#ccc; display:flex; align-items:center; gap:6px; }
+  #flash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; }
   #status, #status2 { font-size:12px; color:#777; min-height:16px; }
 </style>
 </head>
@@ -32,14 +33,15 @@
 <section class="scr on" id="sStart">
   <h1>你的第一眼</h1>
   <div class="sub">CAPTURE LIGHT — GUIDED FOCUS</div>
-  <p>拍下一個你想拍的畫面，<br>再點出你「第一眼」看的地方。</p>
+  <p>拍下一個你想拍的畫面。</p>
   <button class="pri" id="bStart">開始拍攝</button>
   <p class="hint">照片與選擇只用於研究分析，不會公開。</p>
   <div id="status"></div>
 </section>
 
 <section class="scr" id="sCam">
-  <div class="stage"><video id="video" playsinline muted autoplay></video><canvas id="ov" width="720" height="720"></canvas></div>
+  <div class="stage"><video id="video" playsinline muted autoplay></video><canvas id="ov" width="720" height="720"></canvas><div id="flash"></div></div>
+  <div id="status2"></div>
   
   <div class="row" id="fx">
     <button data-fx="frame" class="sel">框景・紅框</button><button data-fx="stars">點綴・星星</button><button data-fx="shake">遮擋・震動模糊</button><button data-fx="mosaic">遮擋・馬賽克</button><button data-fx="spot">遮擋・聚光</button><button data-fx="critters">點綴・小精靈</button><button data-fx="none">無引導</button>
@@ -48,13 +50,7 @@
   <button class="shutter" id="bShot" aria-label="拍攝"></button>
 </section>
 
-<section class="scr" id="sAsk">
-  <p id="askTitle"><span class="tag">STEP</span>點一下你<b>第一眼</b>看的地方</p>
-  <div class="stage" id="askStage"><canvas id="cAsk" width="1080" height="1080"></canvas></div>
-  <p class="hint" id="askHint">點錯可以重點</p>
-  <div class="row"><button id="bRetake">重拍</button><button class="pri" id="bNoDone" disabled>送出</button></div>
-  <div id="status2"></div>
-</section>
+
 
 <script src="config.js?v=2"></script>
 <script>
@@ -65,6 +61,7 @@ const SESSION = Math.random().toString(36).slice(2, 10);
 const $ = (id) => document.getElementById(id);
 const show = (id) => { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); };
 const CUE_ZH = { light: '明暗對比', color: '色彩飽和度', subject: '主體醒目度', line: '構圖線條' };
+let smNear = 0, critters = [], dwell = 0, lastT = performance.now(), awayT = 0;
 let fx = 'frame', stars = [], lastVib = 0, posture = '', stream = null, tilt = { beta: null, gamma: null }, shotTilt = null, shotIndex = 0;
 let photo = null, pred = null, user = null, live = null, sm = null, shownAt = 0, firstTapMs = null;
 
@@ -117,7 +114,7 @@ function buzz(near) {               // 越接近，震動越頻繁（Android 才
   if (now - lastVib < gap) return;
   lastVib = now; navigator.vibrate(near > .9 ? [40, 40, 40] : 18 + Math.round(near * 20));
 }
-let smNear = 0, critters = [], dwell = 0, lastT = performance.now(), awayT = 0;
+
 // 原創小精靈：圓滾滾的豆子身體、兩個眼睛、小腳，會跳
 const CRIT_COLORS = ['#fff3d6', '#ffcf8a', '#9fd8ff', '#ffd1e8', '#c8f2b4'];
 function drawCritter(g, c, t) {
@@ -180,13 +177,16 @@ function drawLoop() {
       }
       g.globalAlpha = 1;
     }
-    if (fx === 'spot') {      // 全黑，只打亮聚焦範圍；越接近越亮、越大
-      g.fillStyle = 'rgba(0,0,0,.94)'; g.fillRect(0, 0, S, S);
-      const R = Math.max(110, rr) * (.6 + .8 * n);
-      g.save(); g.globalCompositeOperation = 'destination-out';
-      const gr = g.createRadialGradient(cx, cy, R * .45, cx, cy, R);
-      gr.addColorStop(0, `rgba(0,0,0,${Math.min(1, .45 + .9 * n)})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = gr; g.fillRect(0, 0, S, S); g.restore();
+    if (fx === 'spot') {      // 全黑；只有對準程式判斷的聚焦點時，那一區才回到正常
+      g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+      const k = Math.max(0, Math.min(1, (n - .62) / .25)), reveal = k * k * (3 - 2 * k);   // 0.62 以下全黑，0.87 以上完全打開
+      if (reveal > 0) {
+        const R = Math.max(120, rr) * (.7 + .5 * reveal);
+        g.save(); g.globalCompositeOperation = 'destination-out';
+        const gr = g.createRadialGradient(cx, cy, R * .6, cx, cy, R);
+        gr.addColorStop(0, `rgba(0,0,0,${reveal})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr; g.fillRect(0, 0, S, S); g.restore();
+      }
     }
     if (fx === 'critters') {  // 停留在聚焦點越久，冒出越多小精靈
       const now = performance.now(), dt = Math.min(100, now - lastT);
@@ -229,39 +229,14 @@ function drawLoop() {
 $('bShot').onclick = () => {
   const v = $('video'); if (!v.videoWidth) return;
   photo = document.createElement('canvas'); photo.width = photo.height = SIDE; squareFrom(v, photo, SIDE);
-  pred = predict(photo); if (sm) pred.shownBox = { ...sm };      // 也記下拍攝當下畫面上顯示的框
-  shotTilt = { ...tilt }; user = null; firstTapMs = null; revealed = false; $('bNoDone').disabled = true; $('status2').textContent = '';
-  show('sAsk'); drawAsk(); shownAt = performance.now();
+  pred = predict(photo); if (sm) pred.shownBox = { ...sm };      // 也記下拍攝當下畫面上的聚焦位置
+  shotTilt = { ...tilt };
+  flash(); upload(); pickFx();                                    // 拍完直接記錄，留在拍攝畫面
 };
-let revealed = false;
-function drawAsk() {
-  const g = $('cAsk').getContext('2d'); g.drawImage(photo, 0, 0);
-  if (revealed) {
-    const b = pred.box, x = b.x0 * SIDE, y = b.y0 * SIDE, w = (b.x1 - b.x0) * SIDE, h = (b.y1 - b.y0) * SIDE;
-    g.strokeStyle = '#e3161b'; g.lineWidth = 6; g.setLineDash([24, 14]); g.strokeRect(x, y, w, h); g.setLineDash([]);
-  }
-  if (user) { g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 3; g.beginPath(); g.arc(user.x * SIDE, user.y * SIDE, 16, 0, Math.PI * 2); g.fill(); g.stroke(); }
+function flash() {
+  const f = $('flash'); f.style.transition = 'none'; f.style.opacity = '.85';
+  requestAnimationFrame(() => { f.style.transition = 'opacity .45s'; f.style.opacity = '0'; });
 }
-$('askStage').addEventListener('pointerdown', (e) => {
-  if (revealed) return;
-  const r = $('askStage').getBoundingClientRect();
-  user = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, r: 0 };
-  if (firstTapMs == null) firstTapMs = Math.round(performance.now() - shownAt);
-  $('bNoDone').disabled = false; drawAsk();
-});
-$('bRetake').onclick = () => { revealed = false; show('sCam'); liveLoop(); drawLoop(); };
-$('bNoDone').onclick = () => {
-  if (!user) return;
-  const b = pred.box, inBox = user.x >= b.x0 && user.x <= b.x1 && user.y >= b.y0 && user.y <= b.y1;
-  revealed = true; drawAsk(); $('bNoDone').disabled = true;
-  $('askTitle').innerHTML = inBox ? '<span class="tag">一致</span>你的第一眼落在程式預測（紅色虛線）裡' : '<span class="tag">不一致</span>你看的地方和程式預測（紅色虛線）不同';
-  $('askHint').textContent = '';
-  upload(inBox, user, inBox);
-  setTimeout(() => {
-    revealed = false; $('askTitle').innerHTML = '<span class="tag">STEP</span>點一下你<b>第一眼</b>看的地方'; $('askHint').textContent = '點錯可以重點';
-    pickFx(); show('sCam'); liveLoop(); drawLoop();
-  }, 2200);
-};
 
 // ===== 程式預測（與 focus.html 同一套四種線索） =====
 function boxBlur(src, w, h, r) {
@@ -342,17 +317,17 @@ async function send(rec) {
   const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(rec) });
   const j = await r.json(); if (!j.ok) throw new Error(j.error || 'upload failed'); return j;
 }
-async function upload(agree, u, inBox) {
+async function upload() {
   const rec = {
     type: 'focus', version: 1, session: SESSION, shot: ++shotIndex, point: POINT, posture,
     clientTime: new Date().toISOString(), tiltBeta: shotTilt && shotTilt.beta, tiltGamma: shotTilt && shotTilt.gamma,
-    mode: 'live', fx, nearAtShot: +smNear.toFixed(3), agree, userX: +u.x.toFixed(4), userY: +u.y.toFixed(4), userR: 0, firstTapMs, adjustMs: Math.round(performance.now() - shownAt),
+    mode: 'live', fx, nearAtShot: +smNear.toFixed(3), agree: null, userX: null, userY: null, userR: null, firstTapMs: null, adjustMs: null,
     predX: +pred.x.toFixed(4), predY: +pred.y.toFixed(4), predR: +pred.r.toFixed(4), predBox: pred.box, shownBox: pred.shownBox || null,
-    weights: WEIGHTS, predGrid: pred.grid, hit: inBox, pct: Math.round(pred.percentileAt(u.x, u.y) * 100), cues: pred.cuesAt(u.x, u.y),
+    weights: WEIGHTS, predGrid: pred.grid, hit: null, pct: null, cues: pred.cuesAt(pred.x, pred.y),
     ua: navigator.userAgent, image: photo.toDataURL('image/jpeg', 0.85),
   };
   $('status2').textContent = '上傳中…';
-  try { await send(rec); $('status2').textContent = '已記錄 ✓'; }
+  try { await send(rec); $('status2').textContent = '已記錄 ✓（第 ' + shotIndex + ' 張）'; }
   catch (e) { console.log('UPLOADERR', e.message); const q = queue(); q.push(rec); setQueue(q); $('status2').textContent = '暫存在手機，稍後自動補傳'; }
 }
 (async () => { const q = queue(); if (!q.length || !ENDPOINT) return; const left = []; for (const r of q) { try { await send(r); } catch (e) { left.push(r); } } setQueue(left); })();
