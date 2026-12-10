@@ -13,7 +13,8 @@
   h1 { font-size:22px; margin:8px 0 0; color:var(--red); letter-spacing:1px; }
   .sub { font-size:12px; color:#9a9a9a; letter-spacing:1px; margin-top:-8px; }
   p { margin:0; font-size:15px; line-height:1.6; text-align:center; color:#ddd; }
-  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; align-items:center; }
+  #fx button { font-size:14px; padding:9px 14px; }
   button { font:inherit; font-size:16px; border:0; border-radius:999px; padding:12px 22px; background:#2a2a2a; color:#fff; }
   button.pri { background:var(--red); }
   button.sel { outline:2px solid var(--red); background:#3a1213; }
@@ -29,30 +30,29 @@
 </head>
 <body>
 <section class="scr on" id="sStart">
-  <h1>系統幫你聚焦</h1>
+  <h1>你的第一眼</h1>
   <div class="sub">CAPTURE LIGHT — GUIDED FOCUS</div>
-  <p>鏡頭畫面上的紅框，<br>是程式判斷「第一眼會被吸引」的地方。<br>拍下你想拍的畫面，再告訴我們你同不同意。</p>
-  <p class="hint">拍攝時的姿態</p>
-  <div class="row" id="pose"><button data-p="站">站</button><button data-p="坐">坐</button><button data-p="蹲">蹲</button></div>
-  <button class="pri" id="bStart" disabled>開始拍攝</button>
+  <p>拍下一個你想拍的畫面，<br>再點出你「第一眼」看的地方。</p>
+  <button class="pri" id="bStart">開始拍攝</button>
   <p class="hint">照片與選擇只用於研究分析，不會公開。</p>
   <div id="status"></div>
 </section>
 
 <section class="scr" id="sCam">
   <div class="stage"><video id="video" playsinline muted autoplay></video><canvas id="ov" width="720" height="720"></canvas></div>
-  <p id="cue" class="hint">分析中…</p>
-  <div class="row"><label class="sw"><input type="checkbox" id="mos" checked>框外馬賽克</label></div>
+  
+  <div class="row" id="fx">
+    <button data-fx="frame" class="sel">框景・紅框</button><button data-fx="stars">點綴・星星</button><button data-fx="shake">遮擋・震動模糊</button><button data-fx="mosaic">遮擋・馬賽克</button><button data-fx="none">無引導</button>
+  </div>
+  <div class="row"><label class="sw"><input type="checkbox" id="vib" checked>手機震動</label><span class="hint" id="cond"></span></div>
   <button class="shutter" id="bShot" aria-label="拍攝"></button>
-  <button id="bBack1">換姿態</button>
 </section>
 
 <section class="scr" id="sAsk">
-  <p><span class="tag">確認</span>你第一眼看的，是紅框裡的東西嗎？</p>
+  <p id="askTitle"><span class="tag">STEP</span>點一下你<b>第一眼</b>看的地方</p>
   <div class="stage" id="askStage"><canvas id="cAsk" width="1080" height="1080"></canvas></div>
-  <p class="hint" id="askHint">如果不是，直接點你第一眼看的地方</p>
-  <div class="row"><button class="pri" id="bYes">是，就是它</button><button id="bRetake">重拍</button></div>
-  <div class="row"><button id="bNoDone" disabled>送出我點的位置</button></div>
+  <p class="hint" id="askHint">點錯可以重點</p>
+  <div class="row"><button id="bRetake">重拍</button><button class="pri" id="bNoDone" disabled>送出</button></div>
   <div id="status2"></div>
 </section>
 
@@ -65,12 +65,19 @@ const SESSION = Math.random().toString(36).slice(2, 10);
 const $ = (id) => document.getElementById(id);
 const show = (id) => { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); };
 const CUE_ZH = { light: '明暗對比', color: '色彩飽和度', subject: '主體醒目度', line: '構圖線條' };
-let posture = '', stream = null, tilt = { beta: null, gamma: null }, shotTilt = null, shotIndex = 0;
+let fx = 'frame', stars = [], lastVib = 0, posture = '', stream = null, tilt = { beta: null, gamma: null }, shotTilt = null, shotIndex = 0;
 let photo = null, pred = null, user = null, live = null, sm = null, shownAt = 0, firstTapMs = null;
 
-document.querySelectorAll('#pose button').forEach(b => b.onclick = () => {
-  posture = b.dataset.p; document.querySelectorAll('#pose button').forEach(x => x.classList.toggle('sel', x === b)); $('bStart').disabled = false;
-});
+// 引導方式：網址 ?fx=frame / stars / shake / mosaic / none 固定一種；?fx=random 每張隨機（正式實驗用，會隱藏按鈕）
+const FX_LIST = ['frame', 'stars', 'shake', 'mosaic', 'none'];
+const FX_ZH = { frame: '框景・紅框', stars: '點綴・星星', shake: '遮擋・震動模糊', mosaic: '遮擋・馬賽克', none: '無引導' };
+const FX_PARAM = new URLSearchParams(location.search).get('fx');
+function setFx(f) { fx = f; stars = []; document.querySelectorAll('#fx button').forEach(x => x.classList.toggle('sel', x.dataset.fx === f)); }
+function pickFx() { if (FX_PARAM === 'random') setFx(FX_LIST[Math.random() * FX_LIST.length | 0]); }
+if (FX_PARAM && FX_PARAM !== 'random' && FX_LIST.includes(FX_PARAM)) setFx(FX_PARAM);
+if (FX_PARAM) { document.getElementById('fx').style.display = 'none'; }
+pickFx();
+document.querySelectorAll('#fx button').forEach(b => b.onclick = () => setFx(b.dataset.fx));
 $('bStart').onclick = async () => {
   try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
   window.addEventListener('deviceorientation', (e) => { tilt = { beta: e.beta, gamma: e.gamma }; });
@@ -80,7 +87,6 @@ $('bStart').onclick = async () => {
     show('sCam'); liveLoop(); drawLoop();
   } catch (e) { $('status').textContent = '無法開啟相機：' + e.message; }
 };
-$('bBack1').onclick = () => show('sStart');
 
 // ===== 即時預測：每 0.3 秒分析一次鏡頭畫面 =====
 const grab = document.createElement('canvas'); grab.width = grab.height = 192;
@@ -93,24 +99,79 @@ function liveLoop() {
 }
 // 畫面：框平滑移動，避免一直跳
 const small = document.createElement('canvas'); small.width = small.height = MOSAIC;
+// 「接近程度」：聚焦框越靠近畫面中央、越大，代表越接近要聚焦的東西（0～1）
+function nearness(b) {
+  const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, d = Math.hypot(cx - .5, cy - .5);
+  const aim = Math.max(0, 1 - d / .38), size = Math.min(1, Math.sqrt((b.x1 - b.x0) * (b.y1 - b.y0)) / .45);
+  return Math.max(0, Math.min(1, aim * (.75 + .25 * size)));
+}
+const blurC = document.createElement('canvas');
+function star(g, x, y, r, a) {      // 四角星
+  g.save(); g.translate(x, y); g.rotate(a); g.beginPath();
+  for (let i = 0; i < 8; i++) { const rr = i % 2 ? r * .32 : r, t = i * Math.PI / 4; g.lineTo(Math.cos(t) * rr, Math.sin(t) * rr); }
+  g.closePath(); g.fill(); g.restore();
+}
+function buzz(near) {               // 越接近，震動越頻繁（Android 才有；iPhone 瀏覽器不支援震動）
+  if (!$('vib').checked || !navigator.vibrate || near < .45) return;
+  const now = performance.now(), gap = 900 - 750 * (near - .45) / .55;
+  if (now - lastVib < gap) return;
+  lastVib = now; navigator.vibrate(near > .9 ? [40, 40, 40] : 18 + Math.round(near * 20));
+}
+let smNear = 0;
 function drawLoop() {
   if (!$('sCam').classList.contains('on')) return;
   const ov = $('ov'), g = ov.getContext('2d'), S = ov.width; g.clearRect(0, 0, S, S);
-  if (live) {
+  const v = $('video');
+  if (live && v.videoWidth) {
     const t = live.box;
     sm = sm ? { x0: sm.x0 + (t.x0 - sm.x0) * .25, y0: sm.y0 + (t.y0 - sm.y0) * .25, x1: sm.x1 + (t.x1 - sm.x1) * .25, y1: sm.y1 + (t.y1 - sm.y1) * .25 } : { ...t };
     const x = sm.x0 * S, y = sm.y0 * S, w = (sm.x1 - sm.x0) * S, h = (sm.y1 - sm.y0) * S;
-    if ($('mos').checked && $('video').videoWidth) {
-      squareFrom($('video'), small, MOSAIC);
-      g.imageSmoothingEnabled = false; g.drawImage(small, 0, 0, S, S); g.clearRect(x, y, w, h);
+    smNear += (nearness(sm) - smNear) * .15; const n = smNear;
+
+    const cx = x + w / 2, cy = y + h / 2, rr = Math.max(w, h) * .55;   // 焦點的柔邊圓
+    const soften = () => {    // 在遮擋層上挖出焦點（柔邊，不留下框的形狀）
+      g.save(); g.globalCompositeOperation = 'destination-out';
+      const gr = g.createRadialGradient(cx, cy, rr * .55, cx, cy, rr); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, S, S); g.restore();
+    };
+    if (fx === 'mosaic') {
+      squareFrom(v, small, MOSAIC); g.imageSmoothingEnabled = false; g.drawImage(small, 0, 0, S, S); soften();
     }
-    g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
-    const L = Math.min(w, h) * .25; g.lineWidth = 7;
-    for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.beginPath(); g.moveTo(cx + dx * L, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + dy * L); g.stroke(); }
-    g.fillStyle = '#e3161b'; g.font = 'bold 22px sans-serif';
-    const lab = '第一眼 · ' + CUE_ZH[live.top]; const tw = g.measureText(lab).width + 16;
-    const ly = y > 34 ? y - 34 : y + h + 4; g.fillRect(x, ly, tw, 30); g.fillStyle = '#fff'; g.fillText(lab, x + 8, ly + 22);
-    $('cue').textContent = '程式判斷：主要被「' + CUE_ZH[live.top] + '」吸引';
+    if (fx === 'shake' && n > .08) {
+      const res = Math.max(18, Math.round(160 - n * 130));
+      blurC.width = blurC.height = res; squareFrom(v, blurC, res);
+      const amp = n * n * 14, jx = (Math.random() - .5) * 2 * amp, jy = (Math.random() - .5) * 2 * amp;
+      g.imageSmoothingEnabled = true;
+      g.globalAlpha = Math.min(1, n * 1.4); g.drawImage(blurC, jx, jy, S, S);
+      g.globalAlpha = Math.min(.5, n * .7); g.drawImage(blurC, -jx * 1.6, -jy * 1.6, S, S);
+      g.globalAlpha = 1; soften();
+    }
+    if (fx === 'stars') {
+      const rate = n < .2 ? 0 : (n - .2) * 2.4;
+      for (let k = 0; k < 4; k++) if (Math.random() < rate / 2) {
+        const t = Math.random() * Math.PI * 2, d = rr * (.75 + Math.random() * .35);
+        const px = cx + Math.cos(t) * d, py = cy + Math.sin(t) * d;
+        stars.push({ x: px, y: py, vx: Math.cos(t) * (0.5 + Math.random() * 1.4), vy: Math.sin(t) * (0.5 + Math.random() * 1.4) - .3,
+          r: 10 + Math.random() * 16 * (.5 + n), a: Math.random() * 3, va: (Math.random() - .5) * .15, life: 1, gold: Math.random() < .6 });
+      }
+      if (n > .9 && Math.random() < .08) for (let k = 0; k < 10; k++) {
+        const t = Math.random() * Math.PI * 2; stars.push({ x: cx, y: cy, vx: Math.cos(t) * 4, vy: Math.sin(t) * 4, r: 10 + Math.random() * 10, a: t, va: .1, life: 1, gold: true });
+      }
+      stars = stars.filter(p => p.life > 0).slice(-160);
+      for (const p of stars) {
+        p.x += p.vx; p.y += p.vy; p.a += p.va; p.life -= .018;
+        g.globalAlpha = Math.max(0, p.life) * (.6 + .4 * Math.sin(p.life * 20));
+        g.fillStyle = p.gold ? '#ffd84a' : '#ffffff'; star(g, p.x, p.y, p.r * (.6 + .4 * p.life), p.a);
+      }
+      g.globalAlpha = 1;
+    }
+    if (fx === 'frame') {     // 框景：只有這個條件有紅框
+      g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
+      const L = Math.min(w, h) * .25; g.lineWidth = 6 + n * 6;
+      for (const [qx, qy, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.beginPath(); g.moveTo(qx + dx * L, qy); g.lineTo(qx, qy); g.lineTo(qx, qy + dy * L); g.stroke(); }
+    }
+    $('cond').textContent = FX_PARAM ? '' : '目前：' + FX_ZH[fx];
+    buzz(n);
   }
   requestAnimationFrame(drawLoop);
 }
@@ -120,30 +181,38 @@ $('bShot').onclick = () => {
   const v = $('video'); if (!v.videoWidth) return;
   photo = document.createElement('canvas'); photo.width = photo.height = SIDE; squareFrom(v, photo, SIDE);
   pred = predict(photo); if (sm) pred.shownBox = { ...sm };      // 也記下拍攝當下畫面上顯示的框
-  shotTilt = { ...tilt }; user = null; firstTapMs = null; $('bNoDone').disabled = true; $('status2').textContent = '';
+  shotTilt = { ...tilt }; user = null; firstTapMs = null; revealed = false; $('bNoDone').disabled = true; $('status2').textContent = '';
   show('sAsk'); drawAsk(); shownAt = performance.now();
 };
+let revealed = false;
 function drawAsk() {
   const g = $('cAsk').getContext('2d'); g.drawImage(photo, 0, 0);
-  const b = pred.box, x = b.x0 * SIDE, y = b.y0 * SIDE, w = (b.x1 - b.x0) * SIDE, h = (b.y1 - b.y0) * SIDE;
-  g.strokeStyle = '#e3161b'; g.lineWidth = 4; g.strokeRect(x, y, w, h);
+  if (revealed) {
+    const b = pred.box, x = b.x0 * SIDE, y = b.y0 * SIDE, w = (b.x1 - b.x0) * SIDE, h = (b.y1 - b.y0) * SIDE;
+    g.strokeStyle = '#e3161b'; g.lineWidth = 6; g.setLineDash([24, 14]); g.strokeRect(x, y, w, h); g.setLineDash([]);
+  }
   if (user) { g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 3; g.beginPath(); g.arc(user.x * SIDE, user.y * SIDE, 16, 0, Math.PI * 2); g.fill(); g.stroke(); }
 }
 $('askStage').addEventListener('pointerdown', (e) => {
+  if (revealed) return;
   const r = $('askStage').getBoundingClientRect();
   user = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, r: 0 };
   if (firstTapMs == null) firstTapMs = Math.round(performance.now() - shownAt);
   $('bNoDone').disabled = false; drawAsk();
 });
-$('bRetake').onclick = () => { show('sCam'); liveLoop(); drawLoop(); };
-$('bYes').onclick = () => finish(true);
-$('bNoDone').onclick = () => finish(false);
-function finish(agree) {
-  const b = pred.box; const u = agree ? { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, r: 0 } : user;
-  const inBox = u.x >= b.x0 && u.x <= b.x1 && u.y >= b.y0 && u.y <= b.y1;
-  upload(agree, u, inBox);
-  setTimeout(() => { show('sCam'); liveLoop(); drawLoop(); }, 700);
-}
+$('bRetake').onclick = () => { revealed = false; show('sCam'); liveLoop(); drawLoop(); };
+$('bNoDone').onclick = () => {
+  if (!user) return;
+  const b = pred.box, inBox = user.x >= b.x0 && user.x <= b.x1 && user.y >= b.y0 && user.y <= b.y1;
+  revealed = true; drawAsk(); $('bNoDone').disabled = true;
+  $('askTitle').innerHTML = inBox ? '<span class="tag">一致</span>你的第一眼落在程式預測（紅色虛線）裡' : '<span class="tag">不一致</span>你看的地方和程式預測（紅色虛線）不同';
+  $('askHint').textContent = '';
+  upload(inBox, user, inBox);
+  setTimeout(() => {
+    revealed = false; $('askTitle').innerHTML = '<span class="tag">STEP</span>點一下你<b>第一眼</b>看的地方'; $('askHint').textContent = '點錯可以重點';
+    pickFx(); show('sCam'); liveLoop(); drawLoop();
+  }, 2200);
+};
 
 // ===== 程式預測（與 focus.html 同一套四種線索） =====
 function boxBlur(src, w, h, r) {
@@ -196,7 +265,7 @@ function predict(src) {
   const seen = new Uint8Array(n), st = [bi]; seen[bi] = 1; let x0 = N, y0 = N, x1 = 0, y1 = 0;
   while (st.length) { const p = st.pop(); const px_ = p % N, py_ = (p / N) | 0;
     if (px_ < x0) x0 = px_; if (px_ > x1) x1 = px_; if (py_ < y0) y0 = py_; if (py_ > y1) y1 = py_;
-    for (const q of [p - 1, p + 1, p - N, p + N]) { if (q < 0 || q >= n || seen[q] || S2[q] < 0.55) continue; if (Math.abs((q % N) - px_) > 1) continue; seen[q] = 1; st.push(q); } }
+    for (const q of [p - 1, p + 1, p - N, p + N]) { if (q < 0 || q >= n || seen[q] || S2[q] < 0.7) continue; if (Math.abs((q % N) - px_) > 1) continue; seen[q] = 1; st.push(q); } }
   let bx = { x0: x0 / N, y0: y0 / N, x1: (x1 + 1) / N, y1: (y1 + 1) / N };
   const MINB = 0.16;   // 框最小 16%
   for (const [a0, a1] of [['x0', 'x1'], ['y0', 'y1']]) { const c = (bx[a0] + bx[a1]) / 2, h = Math.max(MINB, bx[a1] - bx[a0]) / 2; bx[a0] = Math.max(0, c - h); bx[a1] = Math.min(1, c + h); }
@@ -228,7 +297,7 @@ async function upload(agree, u, inBox) {
   const rec = {
     type: 'focus', version: 1, session: SESSION, shot: ++shotIndex, point: POINT, posture,
     clientTime: new Date().toISOString(), tiltBeta: shotTilt && shotTilt.beta, tiltGamma: shotTilt && shotTilt.gamma,
-    mode: 'live', agree, userX: +u.x.toFixed(4), userY: +u.y.toFixed(4), userR: 0, firstTapMs, adjustMs: Math.round(performance.now() - shownAt),
+    mode: 'live', fx, nearAtShot: +smNear.toFixed(3), agree, userX: +u.x.toFixed(4), userY: +u.y.toFixed(4), userR: 0, firstTapMs, adjustMs: Math.round(performance.now() - shownAt),
     predX: +pred.x.toFixed(4), predY: +pred.y.toFixed(4), predR: +pred.r.toFixed(4), predBox: pred.box, shownBox: pred.shownBox || null,
     weights: WEIGHTS, predGrid: pred.grid, hit: inBox, pct: Math.round(pred.percentileAt(u.x, u.y) * 100), cues: pred.cuesAt(u.x, u.y),
     ua: navigator.userAgent, image: photo.toDataURL('image/jpeg', 0.85),
