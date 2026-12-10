@@ -42,7 +42,7 @@
   <div class="stage"><video id="video" playsinline muted autoplay></video><canvas id="ov" width="720" height="720"></canvas></div>
   
   <div class="row" id="fx">
-    <button data-fx="frame" class="sel">框景・紅框</button><button data-fx="stars">點綴・星星</button><button data-fx="shake">遮擋・震動模糊</button><button data-fx="mosaic">遮擋・馬賽克</button><button data-fx="none">無引導</button>
+    <button data-fx="frame" class="sel">框景・紅框</button><button data-fx="stars">點綴・星星</button><button data-fx="shake">遮擋・震動模糊</button><button data-fx="mosaic">遮擋・馬賽克</button><button data-fx="spot">遮擋・聚光</button><button data-fx="critters">點綴・小精靈</button><button data-fx="none">無引導</button>
   </div>
   <div class="row"><label class="sw"><input type="checkbox" id="vib" checked>手機震動</label><span class="hint" id="cond"></span></div>
   <button class="shutter" id="bShot" aria-label="拍攝"></button>
@@ -59,7 +59,7 @@
 <script src="config.js?v=2"></script>
 <script>
 const ENDPOINT = (typeof CONFIG !== 'undefined' && CONFIG.ENDPOINT) || '';
-const SIDE = 1080, MOSAIC = 36, LIVE_MS = 300;
+const SIDE = 1080, MOSAIC = 72, LIVE_MS = 300;
 const POINT = new URLSearchParams(location.search).get('p') || 'A';
 const SESSION = Math.random().toString(36).slice(2, 10);
 const $ = (id) => document.getElementById(id);
@@ -69,10 +69,10 @@ let fx = 'frame', stars = [], lastVib = 0, posture = '', stream = null, tilt = {
 let photo = null, pred = null, user = null, live = null, sm = null, shownAt = 0, firstTapMs = null;
 
 // 引導方式：網址 ?fx=frame / stars / shake / mosaic / none 固定一種；?fx=random 每張隨機（正式實驗用，會隱藏按鈕）
-const FX_LIST = ['frame', 'stars', 'shake', 'mosaic', 'none'];
-const FX_ZH = { frame: '框景・紅框', stars: '點綴・星星', shake: '遮擋・震動模糊', mosaic: '遮擋・馬賽克', none: '無引導' };
+const FX_LIST = ['frame', 'stars', 'shake', 'mosaic', 'spot', 'critters', 'none'];
+const FX_ZH = { frame: '框景・紅框', stars: '點綴・星星', shake: '遮擋・震動模糊', mosaic: '遮擋・馬賽克', spot: '遮擋・聚光', critters: '點綴・小精靈', none: '無引導' };
 const FX_PARAM = new URLSearchParams(location.search).get('fx');
-function setFx(f) { fx = f; stars = []; document.querySelectorAll('#fx button').forEach(x => x.classList.toggle('sel', x.dataset.fx === f)); }
+function setFx(f) { fx = f; stars = []; critters = []; dwell = 0; document.querySelectorAll('#fx button').forEach(x => x.classList.toggle('sel', x.dataset.fx === f)); }
 function pickFx() { if (FX_PARAM === 'random') setFx(FX_LIST[Math.random() * FX_LIST.length | 0]); }
 if (FX_PARAM && FX_PARAM !== 'random' && FX_LIST.includes(FX_PARAM)) setFx(FX_PARAM);
 if (FX_PARAM) { document.getElementById('fx').style.display = 'none'; }
@@ -117,7 +117,22 @@ function buzz(near) {               // 越接近，震動越頻繁（Android 才
   if (now - lastVib < gap) return;
   lastVib = now; navigator.vibrate(near > .9 ? [40, 40, 40] : 18 + Math.round(near * 20));
 }
-let smNear = 0;
+let smNear = 0, critters = [], dwell = 0, lastT = performance.now(), awayT = 0;
+// 原創小精靈：圓滾滾的豆子身體、兩個眼睛、小腳，會跳
+const CRIT_COLORS = ['#fff3d6', '#ffcf8a', '#9fd8ff', '#ffd1e8', '#c8f2b4'];
+function drawCritter(g, c, t) {
+  const hop = c.state === 'idle' ? Math.abs(Math.sin(t / 180 + c.ph)) * 6 : Math.abs(Math.sin(t / 90 + c.ph)) * 14;
+  const x = c.x, y = c.y - hop, r = c.r;
+  g.save(); g.globalAlpha = c.alpha;
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(c.x, c.y + r * .95, r * .8, r * .22, 0, 0, Math.PI * 2); g.fill();   // 影子
+  g.strokeStyle = '#333'; g.lineWidth = 2.5; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x - r * .35, y + r * .75); g.lineTo(x - r * .4, y + r * 1.05); g.moveTo(x + r * .35, y + r * .75); g.lineTo(x + r * .4, y + r * 1.05); g.stroke();
+  g.fillStyle = c.col; g.beginPath(); g.ellipse(x, y, r * .85, r, 0, 0, Math.PI * 2); g.fill(); g.lineWidth = 2; g.stroke();
+  const look = c.face;
+  g.fillStyle = '#222'; g.beginPath(); g.arc(x - r * .28 + look * r * .12, y - r * .15, r * .12, 0, Math.PI * 2); g.arc(x + r * .28 + look * r * .12, y - r * .15, r * .12, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(255,120,120,.55)'; g.beginPath(); g.arc(x - r * .5, y + r * .15, r * .12, 0, Math.PI * 2); g.arc(x + r * .5, y + r * .15, r * .12, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
 function drawLoop() {
   if (!$('sCam').classList.contains('on')) return;
   const ov = $('ov'), g = ov.getContext('2d'), S = ov.width; g.clearRect(0, 0, S, S);
@@ -164,6 +179,40 @@ function drawLoop() {
         g.fillStyle = p.gold ? '#ffd84a' : '#ffffff'; star(g, p.x, p.y, p.r * (.6 + .4 * p.life), p.a);
       }
       g.globalAlpha = 1;
+    }
+    if (fx === 'spot') {      // 全黑，只打亮聚焦範圍；越接近越亮、越大
+      g.fillStyle = 'rgba(0,0,0,.94)'; g.fillRect(0, 0, S, S);
+      const R = Math.max(110, rr) * (.6 + .8 * n);
+      g.save(); g.globalCompositeOperation = 'destination-out';
+      const gr = g.createRadialGradient(cx, cy, R * .45, cx, cy, R);
+      gr.addColorStop(0, `rgba(0,0,0,${Math.min(1, .45 + .9 * n)})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, S, S); g.restore();
+    }
+    if (fx === 'critters') {  // 停留在聚焦點越久，冒出越多小精靈
+      const now = performance.now(), dt = Math.min(100, now - lastT);
+      if (n > .55) { dwell += dt; awayT = 0; } else { awayT += dt; if (awayT > 600) dwell = 0; }
+      const want = Math.min(40, Math.floor(dwell / 450));               // 每停 0.45 秒多一隻，最多 40 隻
+      const alive = critters.filter(c => c.state !== 'leave').length;
+      if (alive < want) {
+        const t = Math.PI * (.05 + Math.random() * .9), k = alive;      // 排在焦點下半圈，越多圍越外圈
+        const ring = Math.max(95, rr * .8) + 34 * Math.floor(k / 10);
+        critters.push({ x: cx + (Math.random() - .5) * S * .6, y: S + 30, tx: cx + Math.cos(t) * ring, ty: cy + Math.sin(t) * ring * .8,
+          r: 20 + Math.random() * 9, col: CRIT_COLORS[Math.random() * CRIT_COLORS.length | 0], ph: Math.random() * 6, state: 'come', alpha: 1, face: 0, ox: 0, oy: 0 });
+        if (navigator.vibrate && $('vib').checked && alive % 5 === 4) navigator.vibrate(15);
+      }
+      if (awayT > 600) critters.forEach(c => { if (c.state !== 'leave') { c.state = 'leave'; c.tx = c.x + (c.x - cx); c.ty = S + 60; } });
+      for (const c of critters) {
+        // 目標跟著焦點移動
+        if (c.state !== 'leave') { if (!c.ox) { c.ox = c.tx - cx; c.oy = c.ty - cy; } c.tx = cx + c.ox; c.ty = cy + c.oy; }
+        const dx = c.tx - c.x, dy = c.ty - c.y, d = Math.hypot(dx, dy), sp = c.state === 'leave' ? 9 : 6;
+        if (d > 2) { c.x += dx / d * Math.min(sp, d); c.y += dy / d * Math.min(sp, d); c.face = Math.sign(dx) * .8; }
+        else if (c.state === 'come') { c.state = 'idle'; }
+        if (c.state === 'idle') c.face = Math.max(-1, Math.min(1, (cx - c.x) / 60));   // 看向焦點
+        if (c.state === 'leave') c.alpha -= .04;
+        drawCritter(g, c, now);
+      }
+      critters = critters.filter(c => c.alpha > 0);
+      lastT = now;
     }
     if (fx === 'frame') {     // 框景：只有這個條件有紅框
       g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
