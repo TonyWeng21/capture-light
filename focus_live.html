@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Capture Light — 系統聚焦</title>
+<style>
+  :root { --red:#e3161b; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:#0b0b0b; color:#f2f2f2; font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif; overscroll-behavior:none; }
+  .scr { display:none; min-height:100%; padding:20px 18px 28px; flex-direction:column; align-items:center; gap:14px; }
+  .scr.on { display:flex; }
+  h1 { font-size:22px; margin:8px 0 0; color:var(--red); letter-spacing:1px; }
+  .sub { font-size:12px; color:#9a9a9a; letter-spacing:1px; margin-top:-8px; }
+  p { margin:0; font-size:15px; line-height:1.6; text-align:center; color:#ddd; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  button { font:inherit; font-size:16px; border:0; border-radius:999px; padding:12px 22px; background:#2a2a2a; color:#fff; }
+  button.pri { background:var(--red); }
+  button.sel { outline:2px solid var(--red); background:#3a1213; }
+  button:disabled { opacity:.4; }
+  .stage { position:relative; width:min(92vw,520px); aspect-ratio:1/1; touch-action:none; overflow:hidden; border-radius:4px; }
+  .stage canvas, .stage video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .shutter { width:74px; height:74px; border-radius:50%; background:#fff; border:5px solid #555; padding:0; }
+  .hint { font-size:13px; color:#9a9a9a; }
+  .tag { display:inline-block; background:var(--red); color:#fff; font-size:12px; padding:2px 8px; border-radius:3px; margin-right:6px; }
+  label.sw { font-size:13px; color:#ccc; display:flex; align-items:center; gap:6px; }
+  #status, #status2 { font-size:12px; color:#777; min-height:16px; }
+</style>
+</head>
+<body>
+<section class="scr on" id="sStart">
+  <h1>系統幫你聚焦</h1>
+  <div class="sub">CAPTURE LIGHT — GUIDED FOCUS</div>
+  <p>鏡頭畫面上的紅框，<br>是程式判斷「第一眼會被吸引」的地方。<br>拍下你想拍的畫面，再告訴我們你同不同意。</p>
+  <p class="hint">拍攝時的姿態</p>
+  <div class="row" id="pose"><button data-p="站">站</button><button data-p="坐">坐</button><button data-p="蹲">蹲</button></div>
+  <button class="pri" id="bStart" disabled>開始拍攝</button>
+  <p class="hint">照片與選擇只用於研究分析，不會公開。</p>
+  <div id="status"></div>
+</section>
+
+<section class="scr" id="sCam">
+  <div class="stage"><video id="video" playsinline muted autoplay></video><canvas id="ov" width="720" height="720"></canvas></div>
+  <p id="cue" class="hint">分析中…</p>
+  <div class="row"><label class="sw"><input type="checkbox" id="mos" checked>框外馬賽克</label></div>
+  <button class="shutter" id="bShot" aria-label="拍攝"></button>
+  <button id="bBack1">換姿態</button>
+</section>
+
+<section class="scr" id="sAsk">
+  <p><span class="tag">確認</span>你第一眼看的，是紅框裡的東西嗎？</p>
+  <div class="stage" id="askStage"><canvas id="cAsk" width="1080" height="1080"></canvas></div>
+  <p class="hint" id="askHint">如果不是，直接點你第一眼看的地方</p>
+  <div class="row"><button class="pri" id="bYes">是，就是它</button><button id="bRetake">重拍</button></div>
+  <div class="row"><button id="bNoDone" disabled>送出我點的位置</button></div>
+  <div id="status2"></div>
+</section>
+
+<script src="config.js?v=2"></script>
+<script>
+const ENDPOINT = (typeof CONFIG !== 'undefined' && CONFIG.ENDPOINT) || '';
+const SIDE = 1080, MOSAIC = 36, LIVE_MS = 300;
+const POINT = new URLSearchParams(location.search).get('p') || 'A';
+const SESSION = Math.random().toString(36).slice(2, 10);
+const $ = (id) => document.getElementById(id);
+const show = (id) => { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); };
+const CUE_ZH = { light: '明暗對比', color: '色彩飽和度', subject: '主體醒目度', line: '構圖線條' };
+let posture = '', stream = null, tilt = { beta: null, gamma: null }, shotTilt = null, shotIndex = 0;
+let photo = null, pred = null, user = null, live = null, sm = null, shownAt = 0, firstTapMs = null;
+
+document.querySelectorAll('#pose button').forEach(b => b.onclick = () => {
+  posture = b.dataset.p; document.querySelectorAll('#pose button').forEach(x => x.classList.toggle('sel', x === b)); $('bStart').disabled = false;
+});
+$('bStart').onclick = async () => {
+  try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  window.addEventListener('deviceorientation', (e) => { tilt = { beta: e.beta, gamma: e.gamma }; });
+  try {
+    if (!stream) stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    $('video').srcObject = stream; await $('video').play().catch(() => {});
+    show('sCam'); liveLoop(); drawLoop();
+  } catch (e) { $('status').textContent = '無法開啟相機：' + e.message; }
+};
+$('bBack1').onclick = () => show('sStart');
+
+// ===== 即時預測：每 0.3 秒分析一次鏡頭畫面 =====
+const grab = document.createElement('canvas'); grab.width = grab.height = 192;
+function squareFrom(v, c, size) { const vw = v.videoWidth, vh = v.videoHeight, s = Math.min(vw, vh); c.getContext('2d').drawImage(v, (vw - s) / 2, (vh - s) / 2, s, s, 0, 0, size, size); }
+function liveLoop() {
+  if (!$('sCam').classList.contains('on')) return;
+  const v = $('video');
+  if (v.videoWidth) { squareFrom(v, grab, 192); live = predict(grab); }
+  setTimeout(liveLoop, LIVE_MS);
+}
+// 畫面：框平滑移動，避免一直跳
+const small = document.createElement('canvas'); small.width = small.height = MOSAIC;
+function drawLoop() {
+  if (!$('sCam').classList.contains('on')) return;
+  const ov = $('ov'), g = ov.getContext('2d'), S = ov.width; g.clearRect(0, 0, S, S);
+  if (live) {
+    const t = live.box;
+    sm = sm ? { x0: sm.x0 + (t.x0 - sm.x0) * .25, y0: sm.y0 + (t.y0 - sm.y0) * .25, x1: sm.x1 + (t.x1 - sm.x1) * .25, y1: sm.y1 + (t.y1 - sm.y1) * .25 } : { ...t };
+    const x = sm.x0 * S, y = sm.y0 * S, w = (sm.x1 - sm.x0) * S, h = (sm.y1 - sm.y0) * S;
+    if ($('mos').checked && $('video').videoWidth) {
+      squareFrom($('video'), small, MOSAIC);
+      g.imageSmoothingEnabled = false; g.drawImage(small, 0, 0, S, S); g.clearRect(x, y, w, h);
+    }
+    g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
+    const L = Math.min(w, h) * .25; g.lineWidth = 7;
+    for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.beginPath(); g.moveTo(cx + dx * L, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + dy * L); g.stroke(); }
+    g.fillStyle = '#e3161b'; g.font = 'bold 22px sans-serif';
+    const lab = '第一眼 · ' + CUE_ZH[live.top]; const tw = g.measureText(lab).width + 16;
+    const ly = y > 34 ? y - 34 : y + h + 4; g.fillRect(x, ly, tw, 30); g.fillStyle = '#fff'; g.fillText(lab, x + 8, ly + 22);
+    $('cue').textContent = '程式判斷：主要被「' + CUE_ZH[live.top] + '」吸引';
+  }
+  requestAnimationFrame(drawLoop);
+}
+
+// ===== 拍攝 → 確認 =====
+$('bShot').onclick = () => {
+  const v = $('video'); if (!v.videoWidth) return;
+  photo = document.createElement('canvas'); photo.width = photo.height = SIDE; squareFrom(v, photo, SIDE);
+  pred = predict(photo); if (sm) pred.shownBox = { ...sm };      // 也記下拍攝當下畫面上顯示的框
+  shotTilt = { ...tilt }; user = null; firstTapMs = null; $('bNoDone').disabled = true; $('status2').textContent = '';
+  show('sAsk'); drawAsk(); shownAt = performance.now();
+};
+function drawAsk() {
+  const g = $('cAsk').getContext('2d'); g.drawImage(photo, 0, 0);
+  const b = pred.box, x = b.x0 * SIDE, y = b.y0 * SIDE, w = (b.x1 - b.x0) * SIDE, h = (b.y1 - b.y0) * SIDE;
+  g.strokeStyle = '#e3161b'; g.lineWidth = 4; g.strokeRect(x, y, w, h);
+  if (user) { g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 3; g.beginPath(); g.arc(user.x * SIDE, user.y * SIDE, 16, 0, Math.PI * 2); g.fill(); g.stroke(); }
+}
+$('askStage').addEventListener('pointerdown', (e) => {
+  const r = $('askStage').getBoundingClientRect();
+  user = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, r: 0 };
+  if (firstTapMs == null) firstTapMs = Math.round(performance.now() - shownAt);
+  $('bNoDone').disabled = false; drawAsk();
+});
+$('bRetake').onclick = () => { show('sCam'); liveLoop(); drawLoop(); };
+$('bYes').onclick = () => finish(true);
+$('bNoDone').onclick = () => finish(false);
+function finish(agree) {
+  const b = pred.box; const u = agree ? { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, r: 0 } : user;
+  const inBox = u.x >= b.x0 && u.x <= b.x1 && u.y >= b.y0 && u.y <= b.y1;
+  upload(agree, u, inBox);
+  setTimeout(() => { show('sCam'); liveLoop(); drawLoop(); }, 700);
+}
+
+// ===== 程式預測（與 focus.html 同一套四種線索） =====
+function boxBlur(src, w, h, r) {
+  const out = new Float32Array(src.length), tmp = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < w) { s += src[y * w + xx]; n++; } } tmp[y * w + x] = s / n; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < h) { s += tmp[yy * w + x]; n++; } } out[y * w + x] = s / n; }
+  return out;
+}
+function norm(a) { let mn = Infinity, mx = -Infinity; for (const v of a) { if (v < mn) mn = v; if (v > mx) mx = v; } const o = new Float32Array(a.length), r = mx - mn || 1; for (let i = 0; i < a.length; i++) o[i] = (a[i] - mn) / r; return o; }
+function cs(ch, w, h) { const o = new Float32Array(ch.length); for (const [c, s] of [[1, 6], [2, 12], [3, 18]]) { const a = boxBlur(ch, w, h, c), b = boxBlur(ch, w, h, s); for (let i = 0; i < o.length; i++) o[i] += Math.abs(a[i] - b[i]); } return o; }
+const WEIGHTS = { light: 1.0, color: 1.0, subject: 1.2, line: 0.6 };   // 之後由訓練結果取代
+function predict(src) {
+  const N = 96, n = N * N;
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, N, N);
+  const px = g.getImageData(0, 0, N, N).data;
+  const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), S = new Float32Array(n);
+  let br = 0, bg = 0, bb = 0, bn = 0; const m = 6;
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
+    L[i] = (r + gg + b) / 3; A[i] = r - gg; B[i] = b - (r + gg) / 2; S[i] = Math.max(r, gg, b) - Math.min(r, gg, b);
+    const x = i % N, y = (i / N) | 0; if (x < m || y < m || x >= N - m || y >= N - m) { br += r; bg += gg; bb += b; bn++; }
+  }
+  br /= bn; bg /= bn; bb /= bn;
+  const sorted = Float32Array.from(L).sort(); const med = sorted[n >> 1];
+  const light = new Float32Array(n), color = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
+  const csL = norm(cs(L, N, N)), csA = norm(cs(A, N, N)), csB = norm(cs(B, N, N)), sat = norm(S);
+  for (let i = 0; i < n; i++) {
+    light[i] = csL[i] + 0.4 * Math.abs(L[i] - med);
+    color[i] = 0.5 * (csA[i] + csB[i]) + 0.5 * sat[i];
+    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
+    subject[i] = Math.hypot(r - br, gg - bg, b - bb);
+  }
+  for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {   // 構圖線條：邊緣強度 + 三分點
+    const i = y * N + x; const gx = L[i + 1] - L[i - 1], gy = L[i + N] - L[i - N];
+    let t = 0; for (const [tx, ty] of [[1 / 3, 1 / 3], [2 / 3, 1 / 3], [1 / 3, 2 / 3], [2 / 3, 2 / 3]]) t = Math.max(t, Math.exp(-((x / N - tx) ** 2 + (y / N - ty) ** 2) / 0.02));
+    line[i] = Math.hypot(gx, gy) * 0.6 + t * 0.4;
+  }
+  const F = { light: norm(boxBlur(light, N, N, 3)), color: norm(boxBlur(color, N, N, 3)), subject: norm(boxBlur(subject, N, N, 3)), line: norm(boxBlur(line, N, N, 3)) };
+  const sal = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i % N) / N - 0.5, y = ((i / N) | 0) / N - 0.5;
+    const center = Math.exp(-(x * x + y * y) / (2 * 0.3 * 0.3));
+    sal[i] = (WEIGHTS.light * F.light[i] + WEIGHTS.color * F.color[i] + WEIGHTS.subject * F.subject[i] + WEIGHTS.line * F.line[i]) * (0.6 + 0.4 * center);
+  }
+  const S2 = norm(boxBlur(sal, N, N, 2));
+  let bi = 0; for (let i = 1; i < n; i++) if (S2[i] > S2[bi]) bi = i;
+  let area = 0; for (let i = 0; i < n; i++) if (S2[i] >= 0.6) area++;
+  // 預測框：從最高分點往外長出相連的高分區（≥0.55），取外框
+  const seen = new Uint8Array(n), st = [bi]; seen[bi] = 1; let x0 = N, y0 = N, x1 = 0, y1 = 0;
+  while (st.length) { const p = st.pop(); const px_ = p % N, py_ = (p / N) | 0;
+    if (px_ < x0) x0 = px_; if (px_ > x1) x1 = px_; if (py_ < y0) y0 = py_; if (py_ > y1) y1 = py_;
+    for (const q of [p - 1, p + 1, p - N, p + N]) { if (q < 0 || q >= n || seen[q] || S2[q] < 0.55) continue; if (Math.abs((q % N) - px_) > 1) continue; seen[q] = 1; st.push(q); } }
+  let bx = { x0: x0 / N, y0: y0 / N, x1: (x1 + 1) / N, y1: (y1 + 1) / N };
+  const MINB = 0.16;   // 框最小 16%
+  for (const [a0, a1] of [['x0', 'x1'], ['y0', 'y1']]) { const c = (bx[a0] + bx[a1]) / 2, h = Math.max(MINB, bx[a1] - bx[a0]) / 2; bx[a0] = Math.max(0, c - h); bx[a1] = Math.min(1, c + h); }
+  const top = Object.entries(WEIGHTS).map(([k, w]) => [k, F[k][bi] * w]).sort((p, q) => q[1] - p[1])[0][0];
+  const r = Math.min(0.35, Math.max(0.08, Math.sqrt(area / n / Math.PI)));
+  const at = (arr, x, y) => arr[Math.min(N - 1, Math.floor(y * N)) * N + Math.min(N - 1, Math.floor(x * N))];
+  const mean = (arr) => arr.reduce((a, b) => a + b, 0) / n;
+  // 小圖（24×24）一起上傳，之後離線訓練用
+  const grid = []; for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) grid.push(+at(S2, (x + .5) / 24, (y + .5) / 24).toFixed(3));
+  return {
+    x: (bi % N + .5) / N, y: (((bi / N) | 0) + .5) / N, r, grid, box: bx, top,
+    percentileAt: (x, y) => { const v = at(S2, x, y); let less = 0; for (const s of S2) if (s < v) less++; return less / n; },
+    cuesAt: (x, y) => [['主體醒目度', 'subject'], ['色彩飽和度', 'color'], ['明暗對比', 'light'], ['構圖線條', 'line']].map(([name, k]) => {
+      const v = at(F[k], x, y), mu = mean(F[k]); return { name, key: k, raw: +v.toFixed(3), mean: +mu.toFixed(3), v: Math.max(0, Math.min(1, 0.5 + (v - mu))) };
+    }),
+  };
+}
+
+
+// ===== 上傳（失敗時先存在手機，下次開啟自動補傳） =====
+const QKEY = 'cl_focus_queue';
+function queue() { try { return JSON.parse(localStorage.getItem(QKEY) || '[]'); } catch (e) { return []; } }
+function setQueue(q) { try { localStorage.setItem(QKEY, JSON.stringify(q.slice(-10))); } catch (e) {} }
+async function send(rec) {
+  const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(rec) });
+  const j = await r.json(); if (!j.ok) throw new Error(j.error || 'upload failed'); return j;
+}
+async function upload(agree, u, inBox) {
+  const rec = {
+    type: 'focus', version: 1, session: SESSION, shot: ++shotIndex, point: POINT, posture,
+    clientTime: new Date().toISOString(), tiltBeta: shotTilt && shotTilt.beta, tiltGamma: shotTilt && shotTilt.gamma,
+    mode: 'live', agree, userX: +u.x.toFixed(4), userY: +u.y.toFixed(4), userR: 0, firstTapMs, adjustMs: Math.round(performance.now() - shownAt),
+    predX: +pred.x.toFixed(4), predY: +pred.y.toFixed(4), predR: +pred.r.toFixed(4), predBox: pred.box, shownBox: pred.shownBox || null,
+    weights: WEIGHTS, predGrid: pred.grid, hit: inBox, pct: Math.round(pred.percentileAt(u.x, u.y) * 100), cues: pred.cuesAt(u.x, u.y),
+    ua: navigator.userAgent, image: photo.toDataURL('image/jpeg', 0.85),
+  };
+  $('status2').textContent = '上傳中…';
+  try { await send(rec); $('status2').textContent = '已記錄 ✓'; }
+  catch (e) { console.log('UPLOADERR', e.message); const q = queue(); q.push(rec); setQueue(q); $('status2').textContent = '暫存在手機，稍後自動補傳'; }
+}
+(async () => { const q = queue(); if (!q.length || !ENDPOINT) return; const left = []; for (const r of q) { try { await send(r); } catch (e) { left.push(r); } } setQueue(left); })();
+</script>
+</body>
+</html>
