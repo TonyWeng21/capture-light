@@ -36,6 +36,12 @@
   .panoWrap canvas { display:block; height:260px; width:auto; max-width:none; }
   .shutter.rec { background:#fff; position:relative; }
   .shutter.rec.on { background:var(--red); border-color:#fff; }
+  .params { width:min(92vw,520px); background:#151515; border-radius:6px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ddd; }
+  .prow { display:flex; align-items:center; gap:8px; }
+  .prow > span:first-child, .prow label { min-width:96px; display:flex; align-items:center; gap:6px; }
+  .prow input[type=range] { flex:1; accent-color:var(--red); }
+  .prow .v { width:34px; text-align:right; color:#9a9a9a; font-variant-numeric:tabular-nums; }
+  .prow button { font-size:13px; padding:7px 12px; }
   .cards { display:flex; flex-direction:column; gap:8px; width:min(92vw,520px); }
   .card { display:flex; gap:10px; align-items:center; background:#171717; border-radius:6px; padding:8px; font-size:13px; color:#ddd; }
   .card img { width:64px; height:64px; object-fit:cover; border-radius:3px; }
@@ -71,7 +77,8 @@
   <h1>你的環景</h1>
   <div class="sub">STEP 2 · WHAT SURROUNDS YOU</div>
   <div class="panoWrap"><canvas id="panoOut"></canvas></div>
-  <div class="legend"><i></i>紅色＝程式判斷的聚焦區域（越紅越醒目）。左右可以滑動。<br>下方刻度是相對起始方向的角度（往左轉為負）。</div>
+  <div class="legend"><i></i>紅色＝程式判斷的聚焦區域。左右可以滑動。<br>上方刻度＝從起點往左轉了幾度（右端是起點 0）。</div>
+  <div class="params" id="params1"></div>
   <div class="cards" id="cards"></div>
   <button class="pri" id="bToShoot">去拍攝</button>
 </section>
@@ -90,6 +97,7 @@
   <div class="sub">STEP 4 · YOUR VIEW IN THE PANORAMA</div>
   <div class="panoWrap"><canvas id="panoFinal"></canvas></div>
   <div class="legend"><i></i>紅色區域＝程式聚焦　·　白框＝你拍的畫面　·　白點＝你這張照片的程式聚焦點</div>
+  <div class="params" id="params2"></div>
   <div class="row"><button id="bSave">下載全景圖</button><button id="bRescan">重新環景</button></div>
   <div id="status4" class="hint"></div>
 </section>
@@ -302,8 +310,10 @@ function boxBlur(src, w, h, r) {
 }
 function norm(a) { let mn = Infinity, mx = -Infinity; for (const v of a) { if (v < mn) mn = v; if (v > mx) mx = v; } const o = new Float32Array(a.length), r = mx - mn || 1; for (let i = 0; i < a.length; i++) o[i] = (a[i] - mn) / r; return o; }
 function cs(ch, w, h) { const o = new Float32Array(ch.length); for (const [c, s] of [[1, 6], [2, 12], [3, 18]]) { const a = boxBlur(ch, w, h, c), b = boxBlur(ch, w, h, s); for (let i = 0; i < o.length; i++) o[i] += Math.abs(a[i] - b[i]); } return o; }
-const WEIGHTS = { light: 1.0, color: 1.0, subject: 1.2, line: 0.6 };   // 之後由訓練結果取代
-function predict(src) {
+const WEIGHTS_DEFAULT = { light: 1.0, color: 1.0, subject: 1.2, line: 0.6 };   // 之後由訓練結果取代
+const WEIGHTS = WEIGHTS_DEFAULT;
+function predict(src, Wt) {
+  const WEIGHTS = Wt || WEIGHTS_DEFAULT;
   const N = 96, n = N * N;
   const c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, N, N);
@@ -395,7 +405,8 @@ async function upload(extra) {
 // =====================================================================
 const HFOV = 50;              // 手機直拿時，主鏡頭的水平視角（度）；全景比例不對時改這個
 const PPD = 8;                // 全景圖每 1 度幾個像素 → 360° = 2880 px
-const PANO_W = 360 * PPD, SECT = 30, LEVEL_TOL = 12, FAST = 4;   // 每 30° 一區分析；仰俯超過 ±12° 暫停；一格超過 4° 算太快
+const PANO_W = 360 * PPD, SECT = 30, LEVEL_TOL = 8, FAST_DPS = 35;   // 每 30° 一區分析；仰俯在 ±8° 內算水平；每秒轉超過 35° 算太快
+let speed = 0, panoT = 0, lastBuzz = 0;
 const angDiff = (a, b) => ((a - b + 540) % 360) - 180;          // a 相對 b，-180～180，正＝在右邊
 let head = null, headAbs = false, beta = null, geo = null;
 let pano = null, panoH = 0, swept = 0, painted = 0, lastHead = null, h0 = 0, sweeping = false, pitchLog = [];
@@ -436,7 +447,7 @@ $('bSpace').onclick = async () => {
   resetPano(); show('sScan'); previewLoop();
 };
 function resetPano() {
-  sweeping = false; swept = 0; painted = 0; lastHead = null; pitchLog = []; pano = null;
+  sweeping = false; swept = 0; painted = 0; lastHead = null; pitchLog = []; pano = null; speed = 0; panoT = 0;
   $('bPano').classList.remove('on');
   $('scanInfo').innerHTML = '按下按鈕，手機直拿、保持水平，<br>原地<b>慢慢往左轉</b>一圈。';
 }
@@ -459,30 +470,42 @@ function paintStrip(a, b) {
 }
 function previewLoop() {
   if (!$('sScan').classList.contains('on')) return;
-  const pitch = beta == null ? 0 : beta - 90, level = Math.abs(pitch) < LEVEL_TOL;
+  const pitch = beta == null ? 0 : beta - 90, level = Math.abs(pitch) < LEVEL_TOL, now = performance.now();
+  let fast = false;
   if (sweeping && head != null) {
     const d = angDiff(head, lastHead); lastHead = head;     // 往左轉 → d 為負
+    const dt = Math.max(8, now - (panoT || now - 16));
+    speed = speed * .7 + .3 * Math.abs(d) / dt * 1000;      // 每秒幾度（平滑）
+    fast = speed > FAST_DPS;
     swept = Math.max(0, Math.min(360, swept - d));
     let msg = '';
-    if (!level) msg = pitch > 0 ? '手機往下壓一點，保持水平' : '手機往上抬一點，保持水平';
-    else if (-d > FAST) msg = '慢一點';
+    if (fast) msg = '太快了，慢一點';
+    else if (!level) msg = pitch > 0 ? '手機往下壓一點，對準紅線' : '手機往上抬一點，對準紅線';
     else if (d > .5) msg = '請往左轉（你往右了）';
+    if (fast && navigator.vibrate && now - lastBuzz > 600) { navigator.vibrate(60); lastBuzz = now; }
     if (level && swept > painted + .2) {                    // 只用畫面中央附近的直條，變形最少
       const b = Math.min(swept, painted + HFOV / 2); paintStrip(painted, b); painted = b; pitchLog.push([swept, +pitch.toFixed(1)]);
     }
     $('scanInfo').innerHTML = (msg ? `<b style="color:#e3161b">${msg}</b><br>` : '') + `已轉 ${Math.round(swept)}° / 360°`;
     if (swept >= 359) finishSweep();
   }
-  drawGuide(pitch, level); drawPreview();
+  panoT = now;
+  drawGuide(pitch, level, fast); drawPreview();
   requestAnimationFrame(previewLoop);
 }
-function drawGuide(pitch, level) {             // 畫面中央的水平導引線（像 iPhone 全景的箭頭）
+function drawGuide(pitch, level, fast) {       // 畫面中央的水平導引線：對準（水平）時變紅色
   const g = $('ov2').getContext('2d'), W = 720, Hh = 960, cy = Hh / 2; g.clearRect(0, 0, W, Hh);
-  g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 3; g.beginPath(); g.moveTo(40, cy); g.lineTo(W - 40, cy); g.stroke();
+  g.strokeStyle = level ? '#e3161b' : 'rgba(255,255,255,.7)'; g.lineWidth = level ? 5 : 3;
+  g.beginPath(); g.moveTo(40, cy); g.lineTo(W - 40, cy); g.stroke();
   const y = cy + Math.max(-1, Math.min(1, pitch / 30)) * 200, x = W / 2;
-  g.fillStyle = level ? '#fff' : '#e3161b';
+  g.fillStyle = level ? '#e3161b' : '#fff';
   g.beginPath(); g.moveTo(x - 46, y); g.lineTo(x + 6, y - 32); g.lineTo(x + 6, y + 32); g.closePath(); g.fill();   // ← 往左的箭頭
   g.fillRect(x + 6, y - 9, 50, 18);
+  if (fast) {                                  // 太快：大字提醒
+    g.fillStyle = 'rgba(227,22,27,.88)'; g.fillRect(W / 2 - 170, 90, 340, 90);
+    g.fillStyle = '#fff'; g.font = 'bold 46px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('慢一點', W / 2, 136); g.textAlign = 'left';
+  }
 }
 function drawPreview() {                       // 上方縮圖：全景由右往左填滿
   const cv = $('panoPrev'), g = cv.getContext('2d'), W = cv.width, Hc = cv.height;
@@ -494,22 +517,29 @@ function drawPreview() {                       // 上方縮圖：全景由右往
   g.fillStyle = '#e3161b'; g.fillRect(x - 2, 0, 4, Hc);
 }
 
-// ----- 轉完：切成 30° 一區做分析 -----
+// ----- 轉完：切成 30° 一區，另外整張全景做連續的聚焦圖 -----
 function finishSweep() {
   if (!sweeping) return; sweeping = false; $('bPano').classList.remove('on');
   const full = Math.max(0, Math.min(12, Math.floor((painted + 1) / SECT)));
   if (full < 2) { $('scanInfo').textContent = '轉得太少了，請至少轉 60°。'; resetPano(); return; }
   sectors = [];
-  const tile = document.createElement('canvas'); tile.width = tile.height = 192;
   for (let k = 0; k < full; k++) {
-    const x0 = PANO_W - (k + 1) * SECT * PPD;              // 第 k 區：已轉 30k～30k+30 度
+    const x0 = PANO_W - (k + 1) * SECT * PPD, mid = k * SECT + SECT / 2;   // 第 k 區：已轉 30k～30k+30 度
+    const tile = document.createElement('canvas'); tile.width = tile.height = 192;
     tile.getContext('2d').drawImage(pano, x0, 0, SECT * PPD, panoH, 0, 0, 192, 192);
-    const p = predict(tile), mid = k * SECT + SECT / 2;
     const pl = pitchLog.filter(([s]) => Math.abs(s - mid) < SECT);
-    sectors.push({ k, x0, rel: -mid, heading: +((h0 - mid + 360) % 360).toFixed(1), stats: frameStats(tile), box: p.box, top: p.top, grid: p.grid,
+    sectors.push({ k, x0, tile, rel: -mid, heading: +((h0 - mid + 360) % 360).toFixed(1), stats: frameStats(tile),
       pitch: pl.length ? +(pl.reduce((a, [, v]) => a + v, 0) / pl.length).toFixed(1) : 0 });
   }
-  const keys = ['subject', 'color', 'light', 'line'], W = WEIGHTS, wsum = keys.reduce((a, k) => a + W[k], 0);
+  regionMaps = null; analyze();
+  renderPano($('panoOut'), null); renderCards(); show('sRing');
+  const w1 = $('panoOut').parentElement; w1.scrollLeft = w1.scrollWidth;          // 從起點（最右邊）開始看
+}
+// 依目前參數（用哪些線索、各自權重）重算每一區
+function curWeights() { return Object.fromEntries(CUES.map(k => [k, PARAM.use[k] ? PARAM.w[k] : 0])); }
+function analyze() {
+  const W = curWeights(), keys = CUES, wsum = keys.reduce((a, k) => a + W[k], 0) || 1;
+  for (const s of sectors) { const p = predict(s.tile, W); s.box = p.box; s.top = p.top; s.grid = p.grid; }
   const R = Object.fromEntries(keys.map(k => { const v = sectors.map(s => s.stats[k]); return [k, [Math.min(...v), Math.max(...v)]]; }));
   const nz = (k, v) => { const [a, b] = R[k]; return b - a < 1e-6 ? .5 : (v - a) / (b - a); };
   for (const s of sectors) {
@@ -519,8 +549,96 @@ function finishSweep() {
   }
   const lo = Math.min(...sectors.map(s => s.raw)), hi = Math.max(...sectors.map(s => s.raw));
   for (const s of sectors) s.sal = +(hi - lo < 1e-6 ? .5 : (s.raw - lo) / (hi - lo)).toFixed(3);
-  renderPano($('panoOut'), null); renderCards(); show('sRing');
-  const w1 = $('panoOut').parentElement; w1.scrollLeft = w1.scrollWidth;          // 從起點（最右邊）開始看
+}
+
+// ===== 版本二：整張全景的連續聚焦區（紅色半透明＋紅色輪廓） =====
+const CUES = ['subject', 'color', 'light', 'line'];
+let regionMaps = null;
+function buildRegionMaps() {                   // 四種線索的圖，各自在整張全景上正規化（只算一次）
+  const used = sectors.length * SECT * PPD, x0 = PANO_W - used, w = Math.round(used / 4), h = Math.round(panoH / 4), n = w * h;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(pano, x0, 0, used, panoH, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), S = new Float32Array(n), valid = new Uint8Array(n);
+  const R_ = new Float32Array(n), G_ = new Float32Array(n), B_ = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
+    R_[i] = r; G_[i] = gg; B_[i] = b; L[i] = (r + gg + b) / 3; A[i] = r - gg; B[i] = b - (r + gg) / 2; S[i] = Math.max(r, gg, b) - Math.min(r, gg, b);
+    valid[i] = r + gg + b > .02 ? 1 : 0;       // 全黑＝沒拍到的地方
+  }
+  const sorted = Float32Array.from(L).sort(), med = sorted[n >> 1];
+  const csL = norm(cs(L, w, h)), csA = norm(cs(A, w, h)), csB = norm(cs(B, w, h)), sat = norm(S);
+  const mr = boxBlur(R_, w, h, 30), mg = boxBlur(G_, w, h, 30), mb = boxBlur(B_, w, h, 30);   // 主體：和周圍大範圍的顏色差
+  const light = new Float32Array(n), color = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    light[i] = csL[i] + .4 * Math.abs(L[i] - med);
+    color[i] = .5 * (csA[i] + csB[i]) + .5 * sat[i];
+    subject[i] = Math.hypot(R_[i] - mr[i], G_[i] - mg[i], B_[i] - mb[i]);
+  }
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; line[i] = Math.hypot(L[i + 1] - L[i - 1], L[i + w] - L[i - w]); }
+  const F = { light: norm(boxBlur(light, w, h, 2)), color: norm(boxBlur(color, w, h, 2)), subject: norm(boxBlur(subject, w, h, 2)), line: norm(boxBlur(line, w, h, 3)) };
+  regionMaps = { w, h, F, valid, used };
+}
+function drawRegion(g) {
+  if (!regionMaps) buildRegionMaps();
+  const { w, h, F, valid, used } = regionMaps, n = w * h, W = curWeights(), ws = CUES.reduce((a, k) => a + W[k], 0) || 1;
+  let sal = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let v = 0; for (const k of CUES) if (W[k]) v += W[k] * F[k][i]; sal[i] = valid[i] ? v / ws : 0; }
+  if (PARAM.smooth > 0) sal = boxBlur(sal, w, h, PARAM.smooth);
+  sal = norm(sal);
+  const lo = document.createElement('canvas'); lo.width = w; lo.height = h; const lg = lo.getContext('2d'), im = lg.createImageData(w, h);
+  for (let i = 0; i < n; i++) { const v = sal[i] * 255; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
+  lg.putImageData(im, 0, 0);
+  const hi = document.createElement('canvas'); hi.width = used; hi.height = panoH; const hg = hi.getContext('2d', { willReadFrequently: true });
+  hg.imageSmoothingEnabled = true; hg.drawImage(lo, 0, 0, used, panoH);           // 放大時平滑 → 輪廓是圓滑的曲線
+  const src = hg.getImageData(0, 0, used, panoH).data, out = hg.createImageData(used, panoH), o = out.data, T = PARAM.thr * 255, Wd = used;
+  const inside = (x, y) => x >= 0 && y >= 0 && x < Wd && y < panoH && src[(y * Wd + x) * 4] >= T;
+  for (let y = 0; y < panoH; y++) for (let x = 0; x < Wd; x++) {
+    const i = (y * Wd + x) * 4; if (src[i] < T) continue;
+    const edge = !inside(x - 2, y) || !inside(x + 2, y) || !inside(x, y - 2) || !inside(x, y + 2);
+    o[i] = 227; o[i + 1] = edge ? 0 : 22; o[i + 2] = edge ? 0 : 27; o[i + 3] = edge ? 255 : 90;
+  }
+  hg.putImageData(out, 0, 0); g.drawImage(hi, 0, 0);
+}
+
+// ===== 聚焦參數（兩個畫面共用一組） =====
+const PARAM = { method: 'region', use: { subject: true, color: true, light: true, line: true }, w: { ...WEIGHTS_DEFAULT }, thr: .6, smooth: 6 };
+function buildParams(id) {
+  const el = $(id);
+  el.innerHTML = `<div class="prow"><span>聚焦方式</span><button data-method="sector">分區（每 30°）</button><button data-method="region">連續區域</button></div>`
+    + CUES.map(k => `<div class="prow"><label><input type="checkbox" data-use="${k}">${CUE_ZH[k]}</label><input type="range" min="0" max="2" step="0.1" data-w="${k}"><span class="v" data-wv="${k}"></span></div>`).join('')
+    + `<div class="prow"><span>門檻</span><input type="range" min="0.3" max="0.9" step="0.05" data-p="thr"><span class="v" data-pv="thr"></span></div>`
+    + `<div class="prow" data-only="region"><span>平滑度</span><input type="range" min="0" max="12" step="1" data-p="smooth"><span class="v" data-pv="smooth"></span></div>`
+    + `<p class="hint" style="text-align:left">勾選要用來聚焦的線索；權重越高影響越大。門檻越高，紅色範圍越小。</p>`;
+  el.querySelectorAll('[data-method]').forEach(b => b.onclick = () => { PARAM.method = b.dataset.method; paramsChanged(); });
+  el.querySelectorAll('[data-use]').forEach(c => c.onchange = () => {
+    PARAM.use[c.dataset.use] = c.checked;
+    if (!CUES.some(k => PARAM.use[k])) { PARAM.use[c.dataset.use] = true; c.checked = true; }   // 至少留一個
+    paramsChanged();
+  });
+  el.querySelectorAll('[data-w]').forEach(r => r.oninput = () => { PARAM.w[r.dataset.w] = +r.value; paramsChanged(); });
+  el.querySelectorAll('[data-p]').forEach(r => r.oninput = () => { PARAM[r.dataset.p] = +r.value; paramsChanged(); });
+}
+function syncParams() {
+  for (const id of ['params1', 'params2']) {
+    const el = $(id); if (!el.innerHTML) buildParams(id);
+    el.querySelectorAll('[data-method]').forEach(b => b.classList.toggle('sel', b.dataset.method === PARAM.method));
+    el.querySelectorAll('[data-use]').forEach(c => c.checked = PARAM.use[c.dataset.use]);
+    el.querySelectorAll('[data-w]').forEach(r => { r.value = PARAM.w[r.dataset.w]; r.disabled = !PARAM.use[r.dataset.w]; });
+    el.querySelectorAll('[data-wv]').forEach(v => v.textContent = PARAM.w[v.dataset.wv].toFixed(1));
+    el.querySelectorAll('[data-p]').forEach(r => r.value = PARAM[r.dataset.p]);
+    el.querySelectorAll('[data-pv]').forEach(v => v.textContent = PARAM[v.dataset.pv]);
+    el.querySelectorAll('[data-only]').forEach(r => r.style.display = PARAM.method === r.dataset.only ? '' : 'none');
+  }
+}
+let reTimer = 0, lastShot = null;
+function paramsChanged() {
+  syncParams(); clearTimeout(reTimer);
+  reTimer = setTimeout(() => {
+    analyze();
+    if ($('sRing').classList.contains('on')) { const w1 = $('panoOut').parentElement, sl = w1.scrollLeft; renderPano($('panoOut'), null); renderCards(); w1.scrollLeft = sl; }
+    if ($('sSpace').classList.contains('on')) { const w2 = $('panoFinal').parentElement, sl = w2.scrollLeft; renderPano($('panoFinal'), lastShot); w2.scrollLeft = sl; }
+  }, 120);
 }
 // 每一區的「未正規化」指標，才能在各區之間比較（predict() 是單張內正規化）
 function frameStats(src) {
@@ -539,35 +657,40 @@ function frameStats(src) {
   const m = lum / n, sd = Math.sqrt(Math.max(0, lum2 / n - m * m));
   return { light: sd + .5 * hi / n, color: sat / n, subject: Math.hypot(cr / cn - br / bn, cg / cn - bg / bn, cb / cn - bb / bn), line: edge / ((N - 2) * (N - 2)) };
 }
-// 全景圖＋紅色聚焦區（像評圖版面上的全景條）＋角度刻度；shot 有值時再標出你拍的畫面
+// 全景圖＋紅色聚焦區（像評圖版面上的全景條）＋上方角度刻度；shot 有值時再標出你拍的畫面
 function renderPano(cv, shot) {
-  const used = sectors.length * SECT * PPD, x0 = PANO_W - used, foot = 44;
-  cv.width = used; cv.height = panoH + foot;
+  syncParams();
+  const used = sectors.length * SECT * PPD, x0 = PANO_W - used, bar = 30;
+  cv.width = used; cv.height = panoH + bar;
   const g = cv.getContext('2d');
-  g.fillStyle = '#0b0b0b'; g.fillRect(0, 0, cv.width, cv.height);
-  g.drawImage(pano, x0, 0, used, panoH, 0, 0, used, panoH);
-  const heat = document.createElement('canvas'); heat.width = heat.height = 24; const hg = heat.getContext('2d');
-  for (const s of sectors) {
-    const img = hg.createImageData(24, 24);
-    for (let i = 0; i < 576; i++) {
-      const a = Math.max(0, Math.min(1, (s.grid[i] - .5) / .5)) * .78 * (.35 + .65 * s.sal);
-      img.data[i * 4] = 227; img.data[i * 4 + 1] = 22; img.data[i * 4 + 2] = 27; img.data[i * 4 + 3] = a * 255;
-    }
-    hg.putImageData(img, 0, 0);
-    const sx = s.x0 - x0; g.imageSmoothingEnabled = true; g.drawImage(heat, sx, 0, SECT * PPD, panoH);
-    if (s.sal >= .5) {                       // 醒目的區：紅框＋線索名稱
-      const b = s.box; g.strokeStyle = '#e3161b'; g.lineWidth = 3;
-      g.strokeRect(sx + b.x0 * SECT * PPD, b.y0 * panoH, (b.x1 - b.x0) * SECT * PPD, (b.y1 - b.y0) * panoH);
-      g.fillStyle = '#e3161b'; g.fillRect(sx + 4, 4, 112, 26);
-      g.fillStyle = '#fff'; g.font = '16px -apple-system,"PingFang TC",sans-serif'; g.textBaseline = 'middle'; g.fillText(CUE_ZH[s.cue] + ' ' + s.sal.toFixed(2), sx + 10, 17);
-    }
-  }
-  g.fillStyle = '#0b0b0b'; g.fillRect(0, panoH, used, foot);       // 角度刻度
-  g.fillStyle = '#9a9a9a'; g.font = '14px -apple-system,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
+  g.fillStyle = '#a6a6a6'; g.fillRect(0, 0, used, bar);                       // 上方刻度條
+  g.fillStyle = '#111'; g.font = '16px Menlo,Consolas,monospace'; g.textBaseline = 'middle';
   for (let d = 0; d <= sectors.length * SECT; d += SECT) {
-    const x = used - d * PPD; g.fillRect(x - 1, panoH, 2, 10); g.fillText(d === 0 ? '起點 0°' : '−' + d + '°', Math.max(24, Math.min(used - 24, x)), panoH + 14);
+    const x = used - d * PPD; g.fillRect(Math.min(used - 2, x), 0, 2, d % 60 ? 8 : bar);
+    if (d % 60 === 0) { g.textAlign = d === 0 ? 'right' : 'left'; g.fillText(String(d), d === 0 ? x - 4 : x + 5, bar / 2); }
   }
   g.textAlign = 'left';
+  g.save(); g.translate(0, bar);
+  g.drawImage(pano, x0, 0, used, panoH, 0, 0, used, panoH);
+  if (PARAM.method === 'region') drawRegion(g);
+  else {
+    const heat = document.createElement('canvas'); heat.width = heat.height = 24; const hg = heat.getContext('2d'), t = PARAM.thr;
+    for (const s of sectors) {
+      const img = hg.createImageData(24, 24);
+      for (let i = 0; i < 576; i++) {
+        const a = Math.max(0, Math.min(1, (s.grid[i] - t) / (1 - t))) * .78 * (.35 + .65 * s.sal);
+        img.data[i * 4] = 227; img.data[i * 4 + 1] = 22; img.data[i * 4 + 2] = 27; img.data[i * 4 + 3] = a * 255;
+      }
+      hg.putImageData(img, 0, 0);
+      const sx = s.x0 - x0; g.imageSmoothingEnabled = true; g.drawImage(heat, sx, 0, SECT * PPD, panoH);
+      if (s.sal >= t) {                      // 醒目的區：紅框＋線索名稱
+        const b = s.box; g.strokeStyle = '#e3161b'; g.lineWidth = 3;
+        g.strokeRect(sx + b.x0 * SECT * PPD, b.y0 * panoH, (b.x1 - b.x0) * SECT * PPD, (b.y1 - b.y0) * panoH);
+        g.fillStyle = '#e3161b'; g.fillRect(sx + 4, 4, 112, 26);
+        g.fillStyle = '#fff'; g.font = '16px -apple-system,"PingFang TC",sans-serif'; g.textBaseline = 'middle'; g.fillText(CUE_ZH[s.cue] + ' ' + s.sal.toFixed(2), sx + 10, 17);
+      }
+    }
+  }
   if (shot) {                                // 你拍的畫面（正方形，寬＝鏡頭水平視角）
     const sw = HFOV * PPD, cx = used - shot.swept * PPD, top = panoH / 2 - sw / 2, lt = Math.max(2, top);
     g.save(); g.beginPath(); g.rect(0, 0, used, panoH); g.clip();
@@ -575,6 +698,7 @@ function renderPano(cv, shot) {
     g.fillStyle = '#fff'; g.fillRect(cx - sw / 2, lt, 96, 28); g.fillStyle = '#000'; g.font = '16px -apple-system,"PingFang TC",sans-serif'; g.textBaseline = 'middle'; g.fillText('你拍的畫面', cx - sw / 2 + 8, lt + 14);
     g.fillStyle = '#fff'; g.beginPath(); g.arc(cx - sw / 2 + shot.px * sw, top + shot.py * sw, 9, 0, Math.PI * 2); g.fill();
   }
+  g.restore();
 }
 function renderCards() {
   const top = sectors.slice().sort((a, b) => b.sal - a.sal).slice(0, 3), tile = document.createElement('canvas'); tile.width = tile.height = 128;
@@ -608,7 +732,7 @@ $('bShot2').onclick = () => {
   photo = document.createElement('canvas'); photo.width = photo.height = SIDE; squareFrom(v, photo, SIDE);
   pred = predict(photo); shotTilt = { ...tilt }; shotHead = head == null ? h0 : head; flashEl('flash3');
   let sw = -angDiff(shotHead, h0); if (sw < 0) sw += 360;          // 你拍的方向在全景裡的位置（已轉角度）
-  const shot = { swept: sw, px: pred.x, py: pred.y, heading: +shotHead.toFixed(1) };
+  const shot = { swept: sw, px: pred.x, py: pred.y, heading: +shotHead.toFixed(1) }; lastShot = shot;
   renderPano($('panoFinal'), shot); show('sSpace');
   { const w2 = $('panoFinal').parentElement, cv = $('panoFinal'), k = cv.clientHeight / cv.height; w2.scrollLeft = (cv.width - sw * PPD) * k - w2.clientWidth / 2; }   // 捲到你拍的位置
   $('status4').textContent = sw * PPD > sectors.length * SECT * PPD ? '你拍的方向不在環景範圍內，所以全景上沒有標出來。' : '';
@@ -616,7 +740,7 @@ $('bShot2').onclick = () => {
   panoImg.width = Math.round(used * k); panoImg.height = Math.round(panoH * k);
   panoImg.getContext('2d').drawImage(pano, PANO_W - used, 0, used, panoH, 0, 0, panoImg.width, panoImg.height);
   upload({ mode: 'space', fx: 'panorama', space: {
-    startHeading: +h0.toFixed(1), shotHeading: shot.heading, shotSwept: +sw.toFixed(1), headingAbsolute: headAbs, geo, hfov: HFOV,
+    focusParams: JSON.parse(JSON.stringify(PARAM)), startHeading: +h0.toFixed(1), shotHeading: shot.heading, shotSwept: +sw.toFixed(1), headingAbsolute: headAbs, geo, hfov: HFOV,
     phoneHeight: null,                                                   // 手機離地高度：方法待定
     sectors: sectors.map(s => ({ k: s.k, rel: s.rel, heading: s.heading, pitch: s.pitch, sal: s.sal, cue: s.cue, cue01: s.cue01, box: s.box })),
     panorama: panoImg.toDataURL('image/jpeg', .8) } });
