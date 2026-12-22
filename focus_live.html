@@ -33,6 +33,13 @@
   .panoPrev canvas { display:block; width:100%; height:auto; }
   .stage.tall { aspect-ratio:3/4; }
   .panoWrap { width:min(96vw,720px); overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:4px; background:#111; }
+  .panoBox { position:relative; }
+  .swipeHint { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:rgba(0,0,0,.72); color:#fff; padding:7px 16px; border-radius:999px; font-size:14px; white-space:nowrap; pointer-events:none; animation:nudge 1.4s ease-in-out infinite; transition:opacity .4s; }
+  .swipeHint.off { opacity:0; animation:none; }
+  @keyframes nudge { 0%,100% { transform:translateX(-50%); } 50% { transform:translateX(calc(-50% - 14px)); } }
+  #saveView { position:fixed; inset:0; background:rgba(0,0,0,.92); display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:20px; z-index:10; }
+  #saveView.on { display:flex; }
+  #saveView img { max-width:100%; max-height:60vh; -webkit-touch-callout:default; }
   .panoWrap canvas { display:block; height:260px; width:auto; max-width:none; }
   .shutter.rec { background:#fff; position:relative; }
   .shutter.rec.on { background:var(--red); border-color:#fff; }
@@ -76,7 +83,7 @@
 <section class="scr" id="sRing">
   <h1>你的環景</h1>
   <div class="sub">STEP 2 · WHAT SURROUNDS YOU</div>
-  <div class="panoWrap"><canvas id="panoOut"></canvas></div>
+  <div class="panoBox"><div class="panoWrap"><canvas id="panoOut"></canvas></div><div class="swipeHint">← 左右滑動，看完整環景 →</div></div>
   <div class="legend"><i></i>紅色＝程式判斷的聚焦區域。左右可以滑動。<br>上方刻度＝從起點往左轉了幾度（右端是起點 0）。</div>
   <div class="params" id="params1"></div>
   <div class="cards" id="cards"></div>
@@ -95,10 +102,11 @@
 <section class="scr" id="sSpace">
   <h1>你在全景裡看了哪裡</h1>
   <div class="sub">STEP 4 · YOUR VIEW IN THE PANORAMA</div>
-  <div class="panoWrap"><canvas id="panoFinal"></canvas></div>
-  <div class="legend"><i></i>紅色區域＝程式聚焦　·　白框＝你拍的畫面　·　白點＝你這張照片的程式聚焦點</div>
+  <div class="panoBox"><div class="panoWrap"><canvas id="panoFinal"></canvas></div><div class="swipeHint">← 左右滑動，看完整環景 →</div></div>
+  <div class="legend"><i></i>紅色區域＝程式聚焦　·　白框＝你拍的畫面　·　白點＝你這張照片的程式聚焦點<br>按「儲存到相簿」後，在選單裡選「儲存影像」。</div>
   <div class="params" id="params2"></div>
-  <div class="row"><button id="bSave">下載全景圖</button><button id="bRescan">重新環景</button></div>
+  <div class="row"><button class="pri" id="bSave">儲存到相簿</button><button id="bRescan">重新環景</button></div>
+  <div id="saveView"><p>長按下面的圖片，選「加入照片」或「儲存影像」</p><img id="saveImg" alt="全景圖"><button id="bSaveClose">完成</button></div>
   <div id="status4" class="hint"></div>
 </section>
 
@@ -532,7 +540,7 @@ function finishSweep() {
       pitch: pl.length ? +(pl.reduce((a, [, v]) => a + v, 0) / pl.length).toFixed(1) : 0 });
   }
   regionMaps = null; analyze();
-  renderPano($('panoOut'), null); renderCards(); show('sRing');
+  renderPano($('panoOut'), null); renderCards(); show('sRing'); showSwipeHints();
   const w1 = $('panoOut').parentElement; w1.scrollLeft = w1.scrollWidth;          // 從起點（最右邊）開始看
 }
 // 依目前參數（用哪些線索、各自權重）重算每一區
@@ -605,8 +613,7 @@ function drawRegion(g) {
 const PARAM = { method: 'region', use: { subject: true, color: true, light: true, line: true }, w: { ...WEIGHTS_DEFAULT }, thr: .6, smooth: 6 };
 function buildParams(id) {
   const el = $(id);
-  el.innerHTML = `<div class="prow"><span>聚焦方式</span><button data-method="sector">分區（每 30°）</button><button data-method="region">連續區域</button></div>`
-    + CUES.map(k => `<div class="prow"><label><input type="checkbox" data-use="${k}">${CUE_ZH[k]}</label><input type="range" min="0" max="2" step="0.1" data-w="${k}"><span class="v" data-wv="${k}"></span></div>`).join('')
+  el.innerHTML = CUES.map(k => `<div class="prow"><label><input type="checkbox" data-use="${k}">${CUE_ZH[k]}</label><input type="range" min="0" max="2" step="0.1" data-w="${k}"><span class="v" data-wv="${k}"></span></div>`).join('')
     + `<div class="prow"><span>門檻</span><input type="range" min="0.3" max="0.9" step="0.05" data-p="thr"><span class="v" data-pv="thr"></span></div>`
     + `<div class="prow" data-only="region"><span>平滑度</span><input type="range" min="0" max="12" step="1" data-p="smooth"><span class="v" data-pv="smooth"></span></div>`
     + `<p class="hint" style="text-align:left">勾選要用來聚焦的線索；權重越高影響越大。門檻越高，紅色範圍越小。</p>`;
@@ -637,7 +644,7 @@ function paramsChanged() {
   reTimer = setTimeout(() => {
     analyze();
     if ($('sRing').classList.contains('on')) { const w1 = $('panoOut').parentElement, sl = w1.scrollLeft; renderPano($('panoOut'), null); renderCards(); w1.scrollLeft = sl; }
-    if ($('sSpace').classList.contains('on')) { const w2 = $('panoFinal').parentElement, sl = w2.scrollLeft; renderPano($('panoFinal'), lastShot); w2.scrollLeft = sl; }
+    if ($('sSpace').classList.contains('on')) { const w2 = $('panoFinal').parentElement, sl = w2.scrollLeft; renderPano($('panoFinal'), lastShot); w2.scrollLeft = sl; prepareSave(); }
   }, 120);
 }
 // 每一區的「未正規化」指標，才能在各區之間比較（predict() 是單張內正規化）
@@ -733,7 +740,7 @@ $('bShot2').onclick = () => {
   pred = predict(photo); shotTilt = { ...tilt }; shotHead = head == null ? h0 : head; flashEl('flash3');
   let sw = -angDiff(shotHead, h0); if (sw < 0) sw += 360;          // 你拍的方向在全景裡的位置（已轉角度）
   const shot = { swept: sw, px: pred.x, py: pred.y, heading: +shotHead.toFixed(1) }; lastShot = shot;
-  renderPano($('panoFinal'), shot); show('sSpace');
+  renderPano($('panoFinal'), shot); show('sSpace'); showSwipeHints(); prepareSave();
   { const w2 = $('panoFinal').parentElement, cv = $('panoFinal'), k = cv.clientHeight / cv.height; w2.scrollLeft = (cv.width - sw * PPD) * k - w2.clientWidth / 2; }   // 捲到你拍的位置
   $('status4').textContent = sw * PPD > sectors.length * SECT * PPD ? '你拍的方向不在環景範圍內，所以全景上沒有標出來。' : '';
   const panoImg = document.createElement('canvas'), used = sectors.length * SECT * PPD, k = Math.min(1, 2048 / used);
@@ -745,7 +752,27 @@ $('bShot2').onclick = () => {
     sectors: sectors.map(s => ({ k: s.k, rel: s.rel, heading: s.heading, pitch: s.pitch, sal: s.sal, cue: s.cue, cue01: s.cue01, box: s.box })),
     panorama: panoImg.toDataURL('image/jpeg', .8) } });
 };
-$('bSave').onclick = () => { const a = document.createElement('a'); a.href = $('panoFinal').toDataURL('image/jpeg', .92); a.download = `capture-light-pano-${POINT}-${SESSION}.jpg`; a.click(); };
+let saveFile = null;
+function prepareSave() {                       // 每次重畫完就先做好檔案；按下儲存時才能馬上叫出分享選單
+  saveFile = null;
+  $('panoFinal').toBlob((b) => { if (b) saveFile = new File([b], `capture-light-pano-${POINT}-${SESSION}.jpg`, { type: 'image/jpeg' }); }, 'image/jpeg', .92);
+}
+$('bSave').onclick = async () => {
+  if (saveFile && navigator.canShare && navigator.canShare({ files: [saveFile] })) {
+    try { await navigator.share({ files: [saveFile], title: 'Capture Light 全景' }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }       // 使用者自己取消
+  }
+  const url = $('panoFinal').toDataURL('image/jpeg', .92);
+  if (/iPhone|iPad|Android/i.test(navigator.userAgent)) { $('saveImg').src = url; $('saveView').classList.add('on'); }   // 手機：長按存圖
+  else { const a = document.createElement('a'); a.href = url; a.download = `capture-light-pano-${POINT}-${SESSION}.jpg`; a.click(); }   // 電腦：直接下載
+};
+$('bSaveClose').onclick = () => $('saveView').classList.remove('on');
+// 左右滑動提示：手指一碰到全景就消失，每次進入畫面再出現
+document.querySelectorAll('.panoBox').forEach(box => {
+  const hide = () => box.querySelector('.swipeHint').classList.add('off');
+  box.addEventListener('touchstart', hide, { passive: true }); box.addEventListener('pointerdown', hide); box.addEventListener('wheel', hide, { passive: true });
+});
+function showSwipeHints() { document.querySelectorAll('.swipeHint').forEach(h => h.classList.remove('off')); }
 $('bRescan').onclick = () => { resetPano(); show('sScan'); previewLoop(); };
 if (new URLSearchParams(location.search).get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
 </script>
