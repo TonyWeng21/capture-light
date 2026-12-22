@@ -27,6 +27,18 @@
   label.sw { font-size:13px; color:#ccc; display:flex; align-items:center; gap:6px; }
   #flash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; }
   #status, #status2 { font-size:12px; color:#777; min-height:16px; }
+  /* ===== 環景・生成空間 ===== */
+  .stage .flash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; }
+  #ringCv { width:min(92vw,520px); aspect-ratio:1/1; }
+  .cards { display:flex; flex-direction:column; gap:8px; width:min(92vw,520px); }
+  .card { display:flex; gap:10px; align-items:center; background:#171717; border-radius:6px; padding:8px; font-size:13px; color:#ddd; }
+  .card img { width:64px; height:64px; object-fit:cover; border-radius:3px; }
+  .card b { color:var(--red); font-weight:600; }
+  #three { position:relative; width:min(92vw,520px); aspect-ratio:4/5; border-radius:4px; overflow:hidden; background:#0b0b0b; touch-action:none; }
+  #three canvas { display:block; width:100% !important; height:100% !important; }
+  .legend { font-size:12px; color:#9a9a9a; line-height:1.7; text-align:left; width:min(92vw,520px); }
+  .legend i { display:inline-block; width:10px; height:10px; background:var(--red); margin:0 4px 0 0; vertical-align:-1px; }
+  #scanInfo, #shootHint { font-size:14px; color:#ddd; text-align:center; min-height:20px; }
 </style>
 </head>
 <body>
@@ -35,8 +47,61 @@
   <div class="sub">CAPTURE LIGHT — GUIDED FOCUS</div>
   <p>拍下一個你想拍的畫面。</p>
   <button class="pri" id="bStart">開始拍攝</button>
+  <button id="bSpace">環景・生成空間</button>
   <p class="hint">照片與選擇只用於研究分析，不會公開。</p>
   <div id="status"></div>
+</section>
+
+<!-- ===== 環景・生成空間：1 姿勢 ===== -->
+<section class="scr" id="sPose">
+  <h1>你現在的姿勢</h1>
+  <div class="sub">STEP 1 · POSTURE</div>
+  <p>這會決定生成空間的視線高度。</p>
+  <div class="row" id="poseBtns">
+    <button data-p="站" data-h="1.5">站</button><button data-p="坐" data-h="1.15">坐</button><button data-p="蹲" data-h="0.85">蹲</button>
+  </div>
+  <p class="hint">接下來請站在原地、手機直拿，<br>慢慢原地轉一圈，手機每轉 30° 會自動記下一張。</p>
+  <button class="pri" id="bScanGo" disabled>開始環景</button>
+  <div id="status3" class="hint"></div>
+</section>
+
+<!-- ===== 2 環景 ===== -->
+<section class="scr" id="sScan">
+  <div class="sub">STEP 2 · 360° SCAN</div>
+  <div class="stage"><video id="video2" playsinline muted autoplay></video><canvas id="ov2" width="720" height="720"></canvas><div class="flash" id="flash2"></div></div>
+  <div id="scanInfo"></div>
+  <div class="row"><button id="bManual">手動擷取這個方向</button><button id="bScanDone" disabled>用目前的方向繼續</button></div>
+  <p class="hint" id="scanHint"></p>
+</section>
+
+<!-- ===== 3 環景結果 ===== -->
+<section class="scr" id="sRing">
+  <h1>你的環景</h1>
+  <div class="sub">STEP 3 · WHAT SURROUNDS YOU</div>
+  <canvas id="ringCv" width="900" height="900"></canvas>
+  <div class="legend"><i></i>越紅＝程式判斷越醒目　·　越長＝越開闊（看得越遠，粗估）<br>上方是你開始環景時面對的方向。</div>
+  <div class="cards" id="cards"></div>
+  <button class="pri" id="bToShoot">去拍攝</button>
+</section>
+
+<!-- ===== 4 拍攝 ===== -->
+<section class="scr" id="sShoot">
+  <div class="sub">STEP 4 · SHOOT</div>
+  <div class="stage"><video id="video3" playsinline muted autoplay></video><canvas id="ov3" width="720" height="720"></canvas><div class="flash" id="flash3"></div></div>
+  <div id="shootHint"></div>
+  <button class="shutter" id="bShot2" aria-label="拍攝"></button>
+</section>
+
+<!-- ===== 5 生成空間 ===== -->
+<section class="scr" id="sSpace">
+  <h1>由你的觀看生成的空間</h1>
+  <div class="sub">STEP 5 · GENERATED SPACE</div>
+  <div id="three"></div>
+  <div class="row" id="modeBtns"><button data-m="open" class="sel">開口（暗箱）</button><button data-m="element">構件</button></div>
+  <div class="row" id="viewBtns"><button data-v="bird" class="sel">鳥瞰</button><button data-v="eye">人視</button><label class="sw"><input type="checkbox" id="roof">屋頂</label></div>
+  <div class="legend" id="spaceLegend"></div>
+  <div class="row"><button id="bSave">下載圖片</button><button id="bRescan">重新環景</button></div>
+  <div id="status4" class="hint"></div>
 </section>
 
 <section class="scr" id="sCam">
@@ -317,7 +382,7 @@ async function send(rec) {
   const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(rec) });
   const j = await r.json(); if (!j.ok) throw new Error(j.error || 'upload failed'); return j;
 }
-async function upload() {
+async function upload(extra) {
   const rec = {
     type: 'focus', version: 1, session: SESSION, shot: ++shotIndex, point: POINT, posture,
     clientTime: new Date().toISOString(), tiltBeta: shotTilt && shotTilt.beta, tiltGamma: shotTilt && shotTilt.gamma,
@@ -325,12 +390,394 @@ async function upload() {
     predX: +pred.x.toFixed(4), predY: +pred.y.toFixed(4), predR: +pred.r.toFixed(4), predBox: pred.box, shownBox: pred.shownBox || null,
     weights: WEIGHTS, predGrid: pred.grid, hit: null, pct: null, cues: pred.cuesAt(pred.x, pred.y),
     ua: navigator.userAgent, image: photo.toDataURL('image/jpeg', 0.85),
+    ...(extra || {}),
   };
-  $('status2').textContent = '上傳中…';
-  try { await send(rec); $('status2').textContent = '已記錄 ✓（第 ' + shotIndex + ' 張）'; }
-  catch (e) { console.log('UPLOADERR', e.message); const q = queue(); q.push(rec); setQueue(q); $('status2').textContent = '暫存在手機，稍後自動補傳'; }
+  const st = extra ? $('status4') : $('status2');
+  st.textContent = '上傳中…';
+  try { await send(rec); st.textContent = '已記錄 ✓（第 ' + shotIndex + ' 張）'; }
+  catch (e) { console.log('UPLOADERR', e.message); const q = queue(); q.push(rec); setQueue(q); st.textContent = '暫存在手機，稍後自動補傳'; }
 }
 (async () => { const q = queue(); if (!q.length || !ENDPOINT) return; const left = []; for (const r of q) { try { await send(r); } catch (e) { left.push(r); } } setQueue(left); })();
+
+// =====================================================================
+// 環景・生成空間（先 360° 環景 → 四線索分析 → 拍攝 → 生成空間）
+// 網址加 &mode=space 會直接進入這個流程
+// =====================================================================
+const SECTORS = 12, STEP = 360 / SECTORS, TOL = 8;          // 每 30° 一張，對準 ±8° 內自動擷取
+const DIR_ZH = (rel) => { const a = ((rel % 360) + 360) % 360;
+  return ['正前方', '右前方', '右前方', '右側', '右後方', '右後方', '正後方', '左後方', '左後方', '左側', '左前方', '左前方'][Math.round(a / 30) % 12]; };
+const angDiff = (a, b) => ((a - b + 540) % 360) - 180;       // a 相對 b，-180～180，正＝在右邊
+let head = null, headAbs = false, beta = null, headHist = [];
+let eyeH = 1.5, scan = [], h0 = 0, scanning = false, geo = null, space = null, shotHead = 0;
+
+// 相機（背面）朝向的方位角：W3C DeviceOrientation 規格的公式
+function camHeading(alpha, beta_, gamma) {
+  const d = Math.PI / 180, x = beta_ * d, y = gamma * d, z = alpha * d;
+  const cY = Math.cos(y), cZ = Math.cos(z), sX = Math.sin(x), sY = Math.sin(y), sZ = Math.sin(z);
+  const Vx = -cZ * sY - sZ * sX * cY, Vy = -sZ * sY + cZ * sX * cY;
+  let h = Math.atan(Vx / Vy); if (Vy < 0) h += Math.PI; else if (Vx < 0) h += 2 * Math.PI;
+  return h / d;
+}
+let orientOn = false;
+function startOrientation() {
+  if (orientOn) return; orientOn = true;
+  window.addEventListener('deviceorientationabsolute', (e) => {
+    if (e.alpha == null) return; head = camHeading(e.alpha, e.beta, e.gamma); headAbs = true; beta = e.beta;
+  });
+  window.addEventListener('deviceorientation', (e) => {
+    tilt = { beta: e.beta, gamma: e.gamma }; beta = e.beta;
+    if (e.webkitCompassHeading != null) { head = e.webkitCompassHeading; headAbs = true; }          // iPhone
+    else if (!headAbs && e.alpha != null) head = camHeading(e.alpha, e.beta, e.gamma);             // 沒有指北，只用相對角度
+  });
+}
+async function openStream() {
+  if (!stream) stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+  for (const id of ['video2', 'video3']) { $(id).srcObject = stream; $(id).play().catch(() => {}); }
+}
+function flashEl(id) { const f = $(id); f.style.transition = 'none'; f.style.opacity = '.7'; requestAnimationFrame(() => { f.style.transition = 'opacity .4s'; f.style.opacity = '0'; }); }
+
+// ----- 進入流程 -----
+$('bSpace').onclick = async () => {
+  try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  startOrientation();
+  if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => { geo = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; }, () => {}, { enableHighAccuracy: true, timeout: 10000 });
+  try { await openStream(); } catch (e) { $('status').textContent = '無法開啟相機：' + e.message; return; }
+  show('sPose');
+};
+document.querySelectorAll('#poseBtns button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#poseBtns button').forEach(x => x.classList.toggle('sel', x === b));
+  posture = b.dataset.p; eyeH = +b.dataset.h; $('bScanGo').disabled = false;
+});
+$('bScanGo').onclick = () => {
+  scan = new Array(SECTORS).fill(null); h0 = head == null ? 0 : head; headHist = [];
+  $('status3').textContent = ''; $('bScanDone').disabled = true;
+  $('scanHint').textContent = head == null ? '這支手機讀不到方向感測器：請每轉約 30° 按一次「手動擷取」。' : '對準下一格時會自動記下，不用按。';
+  show('sScan'); scanning = true; scanLoop();
+};
+
+// ----- 環景：每 30° 一張 -----
+const grab2 = document.createElement('canvas'); grab2.width = grab2.height = 192;
+function targetOf(k) { return (h0 + k * STEP) % 360; }
+function capture(k) {
+  const v = $('video2'); if (!v.videoWidth) return;
+  squareFrom(v, grab2, 192);
+  const st = frameStats(grab2), p = predict(grab2);
+  scan[k] = { k, heading: head == null ? targetOf(k) : +head.toFixed(1), pitch: beta == null ? 0 : +(beta - 90).toFixed(1),
+    stats: st, box: p.box, top: p.top, thumb: grab2.toDataURL('image/jpeg', 0.7) };
+  flashEl('flash2'); if (navigator.vibrate) navigator.vibrate(25);
+  const n = scan.filter(Boolean).length;
+  $('bScanDone').disabled = n < 6;
+  if (n === SECTORS) finishScan();
+}
+function scanLoop() {
+  if (!scanning || !$('sScan').classList.contains('on')) return;
+  const now = performance.now();
+  if (head != null) { headHist.push([now, head]); headHist = headHist.filter(([t]) => now - t < 300); }
+  const steady = headHist.length > 3 && Math.max(...headHist.map(([, h]) => Math.abs(angDiff(h, head)))) < 3;
+  const upright = beta == null || (beta > 50 && beta < 130);
+  if (head != null && steady && upright) {
+    for (let k = 0; k < SECTORS; k++) if (!scan[k] && Math.abs(angDiff(head, targetOf(k))) < TOL) { capture(k); break; }
+  }
+  drawScanOverlay(); requestAnimationFrame(scanLoop);
+}
+$('bManual').onclick = () => {
+  let k = -1;
+  if (head != null) { let best = 1e9; for (let i = 0; i < SECTORS; i++) if (!scan[i]) { const d = Math.abs(angDiff(head, targetOf(i))); if (d < best) { best = d; k = i; } } }
+  else k = scan.findIndex(s => !s);
+  if (k >= 0) capture(k);
+};
+$('bScanDone').onclick = () => finishScan();
+function drawScanOverlay() {
+  const g = $('ov2').getContext('2d'), S = 720; g.clearRect(0, 0, S, S);
+  const cx = S / 2, cy = S / 2, R = S * .36, cur = head == null ? h0 : head;
+  g.lineWidth = 18;
+  for (let k = 0; k < SECTORS; k++) {               // 圓環：上方＝你現在面對的方向
+    const a = angDiff(targetOf(k), cur) * Math.PI / 180 - Math.PI / 2;
+    g.strokeStyle = scan[k] ? 'rgba(227,22,27,.9)' : 'rgba(255,255,255,.28)';
+    g.beginPath(); g.arc(cx, cy, R, a - .22, a + .22); g.stroke();
+  }
+  g.fillStyle = '#fff'; g.beginPath(); g.moveTo(cx, cy - R - 26); g.lineTo(cx - 12, cy - R - 46); g.lineTo(cx + 12, cy - R - 46); g.closePath(); g.fill();
+  const n = scan.filter(Boolean).length;
+  let next = '';
+  if (n < SECTORS && head != null) {
+    let best = 1e9, dir = 0; for (let k = 0; k < SECTORS; k++) if (!scan[k]) { const d = angDiff(targetOf(k), head); if (Math.abs(d) < Math.abs(best)) best = d; }
+    dir = best; next = Math.abs(dir) < TOL ? '　拿穩…' : (dir > 0 ? '　→ 往右轉 ' : '　← 往左轉 ') + (Math.abs(dir) < TOL ? '' : Math.round(Math.abs(dir)) + '°');
+  }
+  $('scanInfo').textContent = '已記下 ' + n + ' / ' + SECTORS + next;
+}
+
+// 每個方向的「未正規化」指標，才能在 12 張之間比較（predict() 是單張內正規化）
+function frameStats(src) {
+  const N = 96, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, N, N);
+  const px = g.getImageData(0, 0, N, N).data, n = N * N, L = new Float32Array(n);
+  let sat = 0, lum = 0, lum2 = 0, hi = 0, cr = 0, cg = 0, cb = 0, cn = 0, br = 0, bg = 0, bb = 0, bn = 0, lumTop = 0;
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255, l = (r + gg + b) / 3;
+    L[i] = l; lum += l; lum2 += l * l; sat += Math.max(r, gg, b) - Math.min(r, gg, b); if (l > .85 || l < .1) hi++;
+    const x = i % N, y = (i / N) | 0;
+    if (x > N * .3 && x < N * .7 && y > N * .3 && y < N * .7) { cr += r; cg += gg; cb += b; cn++; }
+    else { br += r; bg += gg; bb += b; bn++; }
+    if (y < N / 2) lumTop += l;
+  }
+  let edge = 0, edgeTop = 0;
+  for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+    const i = y * N + x, e = Math.abs(L[i + 1] - L[i - 1]) + Math.abs(L[i + N] - L[i - N]);
+    edge += e; if (y < N / 2) edgeTop += e;
+  }
+  const m = lum / n, sd = Math.sqrt(Math.max(0, lum2 / n - m * m)), inner = (N - 2) * (N - 2);
+  edge /= inner; edgeTop /= inner / 2; lumTop /= n / 2;
+  return {
+    light: sd + .5 * hi / n, color: sat / n,
+    subject: Math.hypot(cr / cn - br / bn, cg / cn - bg / bn, cb / cn - bb / bn), line: edge,
+    // 開闊度（粗估）：上半部紋理少、亮 → 多半是天空或水面 → 看得遠
+    openAbs: Math.max(0, Math.min(1, .55 * (1 - edgeTop / .12) + .45 * lumTop)),
+  };
+}
+function finishScan() {
+  scanning = false;
+  const got = scan.filter(Boolean), keys = ['subject', 'color', 'light', 'line'];
+  const range = (k) => { const v = got.map(s => s.stats[k]); return [Math.min(...v), Math.max(...v)]; };
+  const R = Object.fromEntries([...keys, 'openAbs'].map(k => [k, range(k)]));
+  const nz = (k, v) => { const [a, b] = R[k]; return b - a < 1e-6 ? .5 : (v - a) / (b - a); };
+  const W = WEIGHTS, wsum = keys.reduce((a, k) => a + W[k], 0);
+  for (const s of got) {
+    s.cue01 = Object.fromEntries(keys.map(k => [k, +nz(k, s.stats[k]).toFixed(3)]));
+    s.raw = keys.reduce((a, k) => a + W[k] * s.cue01[k], 0) / wsum;
+    s.cue = keys.slice().sort((p, q) => W[q] * s.cue01[q] - W[p] * s.cue01[p])[0];
+    s.open = +(.5 * s.stats.openAbs + .5 * nz('openAbs', s.stats.openAbs)).toFixed(3);
+  }
+  const lo = Math.min(...got.map(s => s.raw)), hi = Math.max(...got.map(s => s.raw));
+  for (const s of got) s.sal = +(hi - lo < 1e-6 ? .5 : (s.raw - lo) / (hi - lo)).toFixed(3);
+  drawRing(); renderCards(); show('sRing');
+}
+function drawRing() {
+  const cv = $('ringCv'), g = cv.getContext('2d'), S = cv.width, cx = S / 2, cy = S / 2, Rmax = S * .42;
+  g.clearRect(0, 0, S, S);
+  g.strokeStyle = '#2a2a2a'; g.lineWidth = 1;
+  for (const f of [.33, .66, 1]) { g.beginPath(); g.arc(cx, cy, Rmax * f, 0, Math.PI * 2); g.stroke(); }
+  // 可視域多邊形（isovist 的概念）：每個方向的長度＝開闊度
+  const pts = [];
+  for (let k = 0; k < SECTORS; k++) { const s = scan[k]; const r = Rmax * (.25 + .75 * (s ? s.open : .3)); const a = k * STEP * Math.PI / 180 - Math.PI / 2; pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); }
+  g.fillStyle = 'rgba(255,255,255,.06)'; g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2;
+  g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill(); g.stroke();
+  for (let k = 0; k < SECTORS; k++) {
+    const s = scan[k], a = k * STEP * Math.PI / 180 - Math.PI / 2, r = Rmax * (.25 + .75 * (s ? s.open : .3));
+    g.fillStyle = s ? `rgba(227,22,27,${.15 + .8 * s.sal})` : 'rgba(80,80,80,.3)';
+    g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, r, a - .2, a + .2); g.closePath(); g.fill();
+    if (s && s.sal >= .5) {
+      g.fillStyle = '#fff'; g.font = '26px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(CUE_ZH[s.cue], cx + Math.cos(a) * (r + 40), cy + Math.sin(a) * (r + 40));
+    }
+  }
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(cx, cy, 10, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#9a9a9a'; g.font = '22px -apple-system,sans-serif'; g.textAlign = 'center'; g.fillText('起始方向', cx, cy - Rmax - 22);
+}
+function renderCards() {
+  const top = scan.filter(Boolean).sort((a, b) => b.sal - a.sal).slice(0, 3);
+  $('cards').innerHTML = top.map(s => `<div class="card"><img src="${s.thumb}"><div><b>${DIR_ZH(s.k * STEP)}（起始方向 ${s.k * STEP}°）</b><br>${CUE_ZH[s.cue]}・醒目 ${s.sal.toFixed(2)}・開闊 ${s.open.toFixed(2)}</div></div>`).join('')
+    + '<p class="hint">你身邊最醒目的三個方向。可以轉過去看看，再決定要拍什麼。</p>';
+}
+
+// ----- 拍攝 -----
+$('bToShoot').onclick = () => { show('sShoot'); shootLoop(); };
+function shootLoop() {
+  if (!$('sShoot').classList.contains('on')) return;
+  const g = $('ov3').getContext('2d'), S = 720; g.clearRect(0, 0, S, S);
+  const cur = head == null ? h0 : head, y = S - 46, span = 180;   // 下方方位條：顯示前方 ±90°
+  g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, y - 26, S, 52);
+  for (const s of scan) { if (!s) continue;
+    const d = angDiff(s.heading, cur); if (Math.abs(d) > span / 2 + 15) continue;
+    const x = S / 2 + d / span * S;
+    g.fillStyle = `rgba(227,22,27,${.2 + .8 * s.sal})`; g.fillRect(x - 24, y - 18, 48, 36);
+    if (s.sal >= .5) { g.fillStyle = '#fff'; g.font = '20px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center'; g.fillText(CUE_ZH[s.cue], x, y - 32); }
+  }
+  g.fillStyle = '#fff'; g.fillRect(S / 2 - 2, y - 30, 4, 60);
+  const best = scan.filter(Boolean).filter(s => Math.abs(angDiff(s.heading, cur)) > 25).sort((a, b) => b.sal - a.sal)[0];
+  $('shootHint').textContent = best && head != null ? `${angDiff(best.heading, cur) > 0 ? '往右' : '往左'}轉 ${Math.round(Math.abs(angDiff(best.heading, cur)))}° 有一個「${CUE_ZH[best.cue]}」焦點，也可以拍你自己想拍的。` : '拍下你想拍的畫面。';
+  requestAnimationFrame(shootLoop);
+}
+$('bShot2').onclick = () => {
+  const v = $('video3'); if (!v.videoWidth) return;
+  photo = document.createElement('canvas'); photo.width = photo.height = SIDE; squareFrom(v, photo, SIDE);
+  pred = predict(photo); shotTilt = { ...tilt }; shotHead = head == null ? h0 : head; flashEl('flash3');
+  space = buildSpaceData();
+  upload({ mode: 'space', fx: 'space', posture, space: { eyeH, shotHeading: +shotHead.toFixed(1), headingAbsolute: headAbs, geo,
+    scan: scan.filter(Boolean).map(s => ({ k: s.k, heading: s.heading, pitch: s.pitch, sal: s.sal, cue: s.cue, open: s.open, cue01: s.cue01, box: s.box })),
+    bays: space.bays } });
+  show('sSpace'); setLegend();
+  if (window.CLSpace) window.CLSpace.build($('three'), space, spaceOpts);
+  else $('status4').textContent = '3D 模組載入失敗，請確認網路後重新整理。';
+};
+// 12 個方向 → 以拍攝方向為「正前方」重新編號（0＝前，順時針）
+function buildSpaceData() {
+  const got = scan.filter(Boolean);
+  let k0 = got[0].k, best = 1e9; for (const s of got) { const d = Math.abs(angDiff(s.heading, shotHead)); if (d < best) { best = d; k0 = s.k; } }
+  const bays = [];
+  for (let i = 0; i < SECTORS; i++) {
+    const s = scan[(k0 + i) % SECTORS];
+    bays.push(s ? { i, d: +(1.6 + 4.4 * s.open).toFixed(2), s: i === 0 ? 1 : s.sal, cue: s.cue, pitch: i === 0 && shotTilt.beta != null ? +(shotTilt.beta - 90).toFixed(1) : s.pitch, shot: i === 0 }
+                : { i, d: 3, s: 0, cue: 'subject', pitch: 0, shot: i === 0, missing: true });
+  }
+  return { eyeH, posture, bays, shotCue: pred.top };
+}
+const spaceOpts = { mode: 'open', view: 'bird', roof: false };
+function setLegend() {
+  $('spaceLegend').innerHTML = spaceOpts.mode === 'open'
+    ? '<b>開口（暗箱）</b>：你周圍 12 個方向轉成四面正交的牆。拍攝方向是最大的開口，其他醒目的方向開小口，不醒目的方向封起來；越開闊的方向，牆退得越遠。<br>開口形狀：明暗＝直向細縫、構圖線條＝橫向長窗、色彩＝方窗、主體＝深框方窗。'
+    : '<b>構件</b>：不醒目的方向只留矮牆，醒目的方向長出一個門框和座椅，越醒目越靠近你、越高。拍攝方向有一條通道直接走過去。<br>門框形狀：明暗＝高窄、構圖線條＝寬矮、色彩＝方形、主體＝深框。';
+}
+document.querySelectorAll('#modeBtns button').forEach(b => b.onclick = () => {
+  spaceOpts.mode = b.dataset.m; document.querySelectorAll('#modeBtns button').forEach(x => x.classList.toggle('sel', x === b)); setLegend();
+  window.CLSpace && window.CLSpace.update(spaceOpts);
+});
+document.querySelectorAll('#viewBtns button').forEach(b => b.onclick = () => {
+  spaceOpts.view = b.dataset.v; document.querySelectorAll('#viewBtns button').forEach(x => x.classList.toggle('sel', x === b));
+  window.CLSpace && window.CLSpace.update(spaceOpts);
+});
+$('roof').onchange = () => { spaceOpts.roof = $('roof').checked; window.CLSpace && window.CLSpace.update(spaceOpts); };
+$('bSave').onclick = () => {
+  if (!window.CLSpace) return; const a = document.createElement('a');
+  a.href = window.CLSpace.snapshot(); a.download = `capture-light-space-${POINT}-${SESSION}.png`; a.click();
+};
+$('bRescan').onclick = () => { show('sPose'); };
+if (new URLSearchParams(location.search).get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
+</script>
+
+<!-- 3D：three.js（生成空間預覽） -->
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+let renderer, scene, camera, controls, group, hemi, sun, data, opts, el;
+const H = 2.7, T = 0.15;                                     // 牆高、牆厚（公尺）
+const M = {
+  wall: new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: .9 }),
+  red: new THREE.MeshStandardMaterial({ color: 0xe3161b, roughness: .6 }),
+  floor: new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 1 }),
+  man: new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: .8 }),
+};
+// 四個面：n＝往外的法線、t＝沿牆方向；每面 3 格（順時針編號：前 11,0,1｜右 2,3,4｜後 5,6,7｜左 8,9,10）
+const SIDES = [
+  { name: 'front', bays: [11, 0, 1], n: [0, 0, -1], t: [1, 0, 0], rot: 0, uNeg: 'left', uPos: 'right' },
+  { name: 'right', bays: [2, 3, 4], n: [1, 0, 0], t: [0, 0, 1], rot: -Math.PI / 2, uNeg: 'front', uPos: 'back' },
+  { name: 'back', bays: [5, 6, 7], n: [0, 0, 1], t: [-1, 0, 0], rot: Math.PI, uNeg: 'right', uPos: 'left' },
+  { name: 'left', bays: [8, 9, 10], n: [-1, 0, 0], t: [0, 0, -1], rot: Math.PI / 2, uNeg: 'back', uPos: 'front' },
+];
+const V = (a) => new THREE.Vector3(...a);
+function box(w, h, d, mat, pos, rot) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(.01, w), Math.max(.01, h), Math.max(.01, d)), mat);
+  m.position.copy(pos); m.rotation.y = rot; m.castShadow = m.receiveShadow = true; group.add(m); return m;
+}
+// 牆面座標 → 世界座標：u 沿牆、v 高度、w 離你的距離
+const at = (side, u, v, w) => V(side.t).multiplyScalar(u).add(V(side.n).multiplyScalar(w)).setY(v);
+
+function openingSize(cue, s, bw, shot) {
+  const k = shot ? 1.2 : 1; let hw, hh;
+  if (cue === 'light') { hw = .25 + .35 * s; hh = 1.4 + .8 * s; }
+  else if (cue === 'line') { hw = bw * (.5 + .4 * s); hh = .3 + .25 * s; }
+  else if (cue === 'color') { hw = hh = .6 + .9 * s; }
+  else { hw = hh = .5 + .7 * s; }
+  return [Math.min(bw - .3, hw * k), Math.min(H - .4, hh * k)];
+}
+function wallWithHole(side, u, w, bw, hole) {
+  if (!hole) { box(bw, H, T, M.wall, at(side, u, H / 2, w), side.rot); return; }
+  const { hw, hh, vc, reveal } = hole, a = (bw - hw) / 2, b0 = vc - hh / 2, b1 = vc + hh / 2;
+  box(a, H, T, M.wall, at(side, u - (hw + a) / 2, H / 2, w), side.rot);
+  box(a, H, T, M.wall, at(side, u + (hw + a) / 2, H / 2, w), side.rot);
+  box(hw, b0, T, M.wall, at(side, u, b0 / 2, w), side.rot);
+  box(hw, H - b1, T, M.wall, at(side, u, (b1 + H) / 2, w), side.rot);
+  const e = .04;                                            // 紅色窗框（主體＝深框）
+  box(hw, e, reveal, M.red, at(side, u, b0, w - reveal / 2 + T / 2), side.rot);
+  box(hw, e, reveal, M.red, at(side, u, b1, w - reveal / 2 + T / 2), side.rot);
+  box(e, hh, reveal, M.red, at(side, u - hw / 2, vc, w - reveal / 2 + T / 2), side.rot);
+  box(e, hh, reveal, M.red, at(side, u + hw / 2, vc, w - reveal / 2 + T / 2), side.rot);
+}
+function portal(side, u, w, bw, b) {
+  const s = b.s; let pw, ph, dep = .12;
+  if (b.cue === 'light') { pw = .7; ph = 2.6 + .8 * s; }
+  else if (b.cue === 'line') { pw = bw * .9; ph = 1.4; }
+  else if (b.cue === 'color') { pw = ph = 1.4 + .8 * s; }
+  else { pw = 1.2; ph = 2.2; dep = 1; }
+  if (b.shot) { ph += .5; }
+  box(.12, ph, dep, M.red, at(side, u - pw / 2, ph / 2, w), side.rot);
+  box(.12, ph, dep, M.red, at(side, u + pw / 2, ph / 2, w), side.rot);
+  box(pw + .12, .12, dep, M.red, at(side, u, ph, w), side.rot);
+  box(pw * .8, .45, .5, M.wall, at(side, u, .225, Math.max(.6, w - 1)), side.rot);   // 座椅：坐下來看它
+}
+function build3D() {
+  if (group) { scene.remove(group); group.traverse(o => o.geometry && o.geometry.dispose()); }
+  group = new THREE.Group(); scene.add(group);
+  const B = data.bays, D = {};
+  for (const sd of SIDES) D[sd.name] = sd.bays.reduce((a, i) => a + B[i].d, 0) / 3;
+  let maxD = 0;
+  for (const sd of SIDES) {
+    const u0 = -.9 * D[sd.uNeg], u1 = .9 * D[sd.uPos], bw = (u1 - u0) / 3;
+    sd.bays.forEach((bi, j) => {
+      const b = B[bi], u = u0 + (j + .5) * bw, s = b.s; maxD = Math.max(maxD, b.d);
+      if (opts.mode === 'open') {
+        let hole = null;
+        if (b.shot || s >= .45) {
+          const [hw, hh] = openingSize(b.cue, s, bw, b.shot);
+          const vc = Math.max(.3 + hh / 2, Math.min(H - .2 - hh / 2, data.eyeH + Math.tan((b.pitch || 0) * Math.PI / 180) * Math.min(b.d, 4)));
+          hole = { hw, hh, vc, reveal: b.cue === 'subject' ? .45 : .2 };
+        }
+        wallWithHole(sd, u, b.d, bw, hole);
+        if (j < 2) {                                         // 相鄰兩格深度不同 → 補一道轉折牆
+          const b2 = B[sd.bays[j + 1]], len = Math.abs(b2.d - b.d);
+          if (len > .05) box(T, H, len, M.wall, at(sd, u + bw / 2, H / 2, (b.d + b2.d) / 2), sd.rot);
+        }
+      } else {
+        if (b.shot || s >= .45) {
+          const w = b.d * (1 - .45 * s); portal(sd, u, w, bw, b);
+          if (b.shot) box(.6, .02, w, M.red, at(sd, u, .01, w / 2), sd.rot);   // 通道
+        } else box(bw, .5, T, M.wall, at(sd, u, .25, b.d), sd.rot);         // 矮牆
+      }
+    });
+  }
+  if (opts.mode === 'open' && opts.roof) {
+    const xs = [-D.left, D.right], zs = [-D.front, D.back];
+    box(xs[1] - xs[0] + 1, .12, zs[1] - zs[0] + 1, M.wall, V([(xs[0] + xs[1]) / 2, H + .06, (zs[0] + zs[1]) / 2]), 0);
+  }
+  const F = maxD * 2 + 4; box(F, .05, F, M.floor, V([0, -.025, 0]), 0);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, data.eyeH, 20), M.man); body.position.y = data.eyeH / 2; body.castShadow = true; group.add(body);
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(.1, .35, 16), M.red); arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, data.eyeH, -.35); group.add(arrow);
+  body.visible = arrow.visible = opts.view !== 'eye';                 // 人視時隱藏自己
+  hemi.intensity = opts.roof && opts.mode === 'open' ? .25 : 1.0;
+  setView(maxD);
+}
+function setView(maxD) {
+  if (opts.view === 'eye') {
+    camera.fov = 75; camera.position.set(0, data.eyeH, 0.01); controls.target.set(0, data.eyeH, -0.5);
+    controls.enableZoom = false; controls.enablePan = false; controls.rotateSpeed = -.35;
+  } else {
+    const R = Math.max(6, maxD * 2.2); camera.fov = 45;
+    camera.position.set(R * .75, R * .9, R * .75); controls.target.set(0, 1, 0);
+    controls.enableZoom = true; controls.enablePan = true; controls.rotateSpeed = 1;
+  }
+  camera.updateProjectionMatrix(); controls.update();
+}
+function resize() { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function init(container) {
+  el = container;
+  renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.shadowMap.enabled = true;
+  el.appendChild(renderer.domElement);
+  scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b0b0b);
+  camera = new THREE.PerspectiveCamera(45, 1, .05, 300);
+  controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+  hemi = new THREE.HemisphereLight(0xffffff, 0x333333, 1.0); scene.add(hemi);
+  sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(6, 12, 4); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15 }); scene.add(sun);
+  new ResizeObserver(resize).observe(el); resize();
+  (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+}
+window.CLSpace = {
+  build(container, d, o) { data = d; opts = o; if (!renderer) init(container); build3D(); },
+  update(o) { opts = o; if (data) build3D(); },
+  snapshot() { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/png'); },
+};
 </script>
 </body>
 </html>
