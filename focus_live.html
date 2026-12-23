@@ -1251,7 +1251,7 @@ async function runAnalysis() {
   $('anaChoose').style.display = ''; $('bChoose').disabled = false;
 }
 $('bChoose').onclick = () => {
-  anaRun++; decideCond(); focusLayer = LOOK === 'focus' ? regionLayer() : null; focusFade = 0;
+  anaRun++; decideCond(); alignPrep(); focusLayer = LOOK === 'focus' ? regionLayer() : null; focusFade = 0;
   lf.still = 0; lf.alpha = 0; lf.cv = null; lf.dets = null;
   $('shootIntro').innerHTML = LOOK === 'guide' && OCC_LIVE ? '轉動手機找你想拍的畫面。<br>停下來時，<b>藍色</b>會擋住畫面裡最醒目的東西。' : LOOK === 'guide' ? (cond === 'none' ? '轉動手機找你想拍的畫面。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。' : '<b>藍色片</b>擋住的是大家最常看的地方。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。')
     : LOOK === 'focus' ? '轉動手機，<b>紅色</b>是你周圍最容易被看見的地方。<br>找到你想拍的畫面再按快門。'
@@ -1554,15 +1554,56 @@ function liveFocus(g, S, cur, pitch) {
   if (lf.alpha > .02 && lf.cv) { g.save(); g.globalAlpha = lf.alpha; g.imageSmoothingEnabled = true; g.drawImage(lf.cv, 0, 0, S, S); g.restore(); }
 }
 
+// ----- 用畫面對位：拿鏡頭現在的畫面去比對環景，找出你真正看的方向（修正感測器的飄移）-----
+const ALN = { ppd: 2, g: null, w: 0, h: 0, off: 0, t: 0, score: 0, ok: false };
+function alignPrep() {                                         // 環景縮小成灰階（每度 2 px）
+  const deg = sectors.length * SECT, c = document.createElement('canvas'); c.width = Math.round(deg * ALN.ppd); c.height = Math.round(panoH / PPD * ALN.ppd);
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(pano, PANO_W - deg * PPD, 0, deg * PPD, panoH, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height).data, a = new Float32Array(c.width * c.height);
+  for (let i = 0; i < a.length; i++) a[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+  Object.assign(ALN, { g: a, w: c.width, h: c.height, off: 0, ok: false, score: 0, deg });
+}
+const alnCv = document.createElement('canvas');
+function alignStep(cur, pitch) {
+  const now = performance.now(); if (!ALN.g || now - ALN.t < 350) return; ALN.t = now;
+  const N = Math.round(HFOV * ALN.ppd); alnCv.width = alnCv.height = N;
+  const g = alnCv.getContext('2d', { willReadFrequently: true }); g.drawImage(VIEW, 0, 0, N, N);
+  const d = g.getImageData(0, 0, N, N).data, F = new Float32Array(N * N);
+  for (let i = 0; i < F.length; i++) F[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+  const top = Math.round((ALN.h / 2) - (pitch + HFOV / 2) * ALN.ppd);   // 鏡頭畫面最上面一列，在環景裡是第幾列
+  const ys = [], S = 2; for (let y = 0; y < N; y += S) { const py = top + y; if (py >= 0 && py < ALN.h) ys.push([y, py]); }
+  if (ys.length < 8) return;
+  let fm = 0, n = 0; for (const [y] of ys) for (let x = 0; x < N; x += S) { fm += F[y * N + x]; n++; } fm /= n;
+  let fv = 0; for (const [y] of ys) for (let x = 0; x < N; x += S) { const v = F[y * N + x] - fm; fv += v * v; }
+  if (fv / n < 40) return;                                      // 畫面太平（白牆）就不對位
+  const sPred = headingToSwept((cur + ALN.off + 360) % 360), full = ALN.deg >= 359;
+  let best = -2, bestS = sPred; const sc = [];
+  for (let ds = -40; ds <= 40; ds += .5) {
+    const sw = sPred + ds; if (!full && (sw < HFOV / 2 || sw > ALN.deg - HFOV / 2)) continue;
+    const x0 = Math.round(ALN.w - sw * ALN.ppd - N / 2);
+    let pm = 0; for (const [, py] of ys) for (let x = 0; x < N; x += S) { let xx = x0 + x; if (full) xx = ((xx % ALN.w) + ALN.w) % ALN.w; pm += ALN.g[py * ALN.w + xx]; } pm /= n;
+    let cv_ = 0, pv = 0;
+    for (const [y, py] of ys) for (let x = 0; x < N; x += S) { let xx = x0 + x; if (full) xx = ((xx % ALN.w) + ALN.w) % ALN.w; const a = F[y * N + x] - fm, b = ALN.g[py * ALN.w + xx] - pm; cv_ += a * b; pv += b * b; }
+    const ncc = cv_ / Math.sqrt(fv * pv + 1e-6); sc.push(ncc); if (ncc > best) { best = ncc; bestS = sw; }
+  }
+  ALN.score = best; const med = sc.slice().sort((u, v) => u - v)[sc.length >> 1] || 0;
+  if (best > .45 && best - med > .15) {                        // 夠像、而且比其他位置明顯像 → 修正方向
+    const want = angDiff(sweptToHeading(bestS), cur);
+    ALN.off = ALN.ok ? ALN.off + angDiff(want, ALN.off) * .5 : want; ALN.ok = true;
+  }
+}
+const camHead = () => ((head == null ? h0 : head) + (SIM ? 0 : ALN.off) + 360) % 360;
+
 // ----- 拍攝 -----
 $('bToShoot').onclick = () => { show('sShoot'); shootLoop(); };
 function shootLoop() {
   if (!$('sShoot').classList.contains('on')) return;
   const g = $('ov3').getContext('2d'), S = 720; g.clearRect(0, 0, S, S);
-  let cur = head == null ? h0 : head, pitch = beta == null ? 0 : beta - 90;
+  let cur = camHead(), pitch = beta == null ? 0 : beta - 90;
   VIEW.width = VIEW.height = 360;
   if (SIM) { simUpdate(); cur = simView.h; pitch = simView.p; drawPanoWindow(g, cur, pitch, S); VIEW.getContext('2d').drawImage($('ov3'), 0, 0, 360, 360); }
   else if ($('video3').videoWidth) squareFrom($('video3'), VIEW, 360);
+  if (!SIM && $('video3').videoWidth) { alignStep(head == null ? h0 : head, pitch); cur = camHead(); }
   if (LOOK === 'guide') { liveFocus(g, S, cur, pitch); drawPanels(g, S, cur, pitch); }
   else if (LOOK === 'focus') drawFocusView(g, S, cur, pitch);
   else if (LOOK === 'sheets') drawPanels(g, S, cur, pitch); else drawObscura(g, S, cur, pitch, VIEW);
@@ -1574,7 +1615,7 @@ function shootLoop() {
       const x = S / 2 + d / span * S; g.fillStyle = `rgba(227,22,27,${.2 + .8 * s.sal})`; g.fillRect(x - 24, y - 18, 48, 36);
     }
     g.fillStyle = '#fff'; g.fillRect(S / 2 - 2, y - 30, 4, 60);
-    $('shootHint').textContent = `情況：${COND_ZH[cond]}　${LOOK === 'guide' ? '藍色片 ' + panels.length + ' 片・靜止 ' + lf.still.toFixed(1) + 's' : LOOK === 'focus' ? '主題 ' + THEMES[PARAM.theme] : LOOK === 'sheets' ? '片狀物 ' + panels.length + ' 片' : '開口 ' + apertures.length + ' 個'}`;
+    $('shootHint').textContent = `對位 ${ALN.ok ? '✓' : '…'} ${ALN.score.toFixed(2)}（修正 ${ALN.off.toFixed(0)}°）　情況：${COND_ZH[cond]}　${LOOK === 'guide' ? '藍色片 ' + panels.length + ' 片・靜止 ' + lf.still.toFixed(1) + 's' : LOOK === 'focus' ? '主題 ' + THEMES[PARAM.theme] : LOOK === 'sheets' ? '片狀物 ' + panels.length + ' 片' : '開口 ' + apertures.length + ' 個'}`;
   } else $('shootHint').textContent = '';
   requestAnimationFrame(shootLoop);
 }
@@ -1582,7 +1623,7 @@ $('bShot2').onclick = async () => {
   const v = $('video3'); if (!SIM && !v.videoWidth) return;
   photo = document.createElement('canvas'); photo.width = photo.height = SIDE;
   if (SIM) drawPanoWindow(photo.getContext('2d'), simView.h, simView.p, SIDE); else squareFrom(v, photo, SIDE);
-  pred = predict(photo, curWeights()); shotTilt = { ...tilt }; shotHead = SIM ? simView.h : (head == null ? h0 : head); shotPitch = SIM ? simView.p : (beta == null ? 0 : beta - 90); flashEl('flash3');
+  pred = predict(photo, curWeights()); shotTilt = { ...tilt }; shotHead = SIM ? simView.h : camHead(); shotPitch = SIM ? simView.p : (beta == null ? 0 : beta - 90); flashEl('flash3');
   const sw = headingToSwept(shotHead);
   const shot = { swept: sw, px: pred.x, py: pred.y, heading: +shotHead.toFixed(1) }; lastShot = shot;
   crayonVer = ['focus', 'background'].includes(QS.get('crayon')) ? QS.get('crayon') : (Math.random() < .5 ? 'focus' : 'background');
