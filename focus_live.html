@@ -52,7 +52,16 @@
   .prow .v { width:34px; text-align:right; color:#9a9a9a; font-variant-numeric:tabular-nums; }
   .prow button { font-size:13px; padding:7px 12px; }
   #anaChoose[style*='display: flex'], #anaChoose:not([style*='none']) { display:flex; }
-  #panoAna { cursor:crosshair; }
+  #sAnalyze .panoWrap { overflow:hidden; touch-action:none; }
+  #sAnalyze .panoWrap.fit canvas { width:100%; height:auto; }
+  .chips { width:min(92vw,520px); display:flex; flex-direction:column; gap:8px; }
+  .chips .row { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+  .chips button { font-size:15px; padding:9px 16px; background:#222; color:#eee; border:2px solid transparent; }
+  .chips button.on { border-color:#fff; background:var(--red); color:#fff; }
+  .chips .row.colors button { width:42px; height:42px; padding:0; border-radius:50%; }
+  .chips .row.colors button.on { border-color:#fff; box-shadow:0 0 0 2px #000 inset; }
+  .chips .q { text-align:center; font-size:14px; color:#ccc; }
+  .chips .st { text-align:center; font-size:12px; color:#9a9a9a; min-height:1em; }
   .cards { display:flex; flex-direction:column; gap:8px; width:min(92vw,520px); }
   .card { display:flex; gap:10px; align-items:center; background:#171717; border-radius:6px; padding:8px; font-size:13px; color:#ddd; }
   .card img { width:64px; height:64px; object-fit:cover; border-radius:3px; }
@@ -104,11 +113,16 @@
 <section class="scr" id="sAnalyze">
   <h1>你的環景</h1>
   <div class="sub">STEP 2 · READING WHAT SURROUNDS YOU</div>
-  <div class="panoBox"><div class="panoWrap"><canvas id="panoAna"></canvas></div><div class="swipeHint">← 左右滑動，看完整環景 →</div></div>
+  <div class="panoBox"><div class="panoWrap"><canvas id="panoAna"></canvas></div></div>
   <div class="legend" id="anaText"></div>
+  <div class="chips" id="anaTheme">
+    <div class="q">你想關注什麼？</div>
+    <div class="row" id="themeRow"></div>
+    <div class="row colors" id="themeColorRow" style="display:none"></div>
+    <div class="st" data-themestatus></div>
+  </div>
   <div id="anaChoose" style="display:none;flex-direction:column;align-items:center;gap:10px">
-    <p style="text-align:center">在全景上<b>點一下你想拍的地方</b>，再到現場把它拍下來。</p>
-    <button class="pri" id="bChoose" disabled>我要拍這裡</button>
+    <button class="pri" id="bChoose" disabled>開始拍攝</button>
   </div>
   <div class="params" id="params1"></div>
 </section>
@@ -717,7 +731,8 @@ function buildRegionMaps() {                   // 全景的線索圖（只算一
   const used = sectors.length * SECT * PPD, x0 = PANO_W - used;
   regionMaps = { ...cueMapsFrom(pano, x0, 0, used, panoH, Math.round(used / 4), Math.round(panoH / 4)), used, dets: regionMaps && regionMaps.used === used ? regionMaps.dets : undefined };
 }
-function drawRegion(g) {
+function drawRegion(g) { g.drawImage(regionLayer(), 0, 0); }
+function regionLayer() {                       // 紅色聚焦區（全景座標，寬＝已轉的範圍）
   if (!regionMaps) buildRegionMaps();
   const { w, h, used } = regionMaps, n = w * h, sal = combineSal(regionMaps);
   const lo = document.createElement('canvas'); lo.width = w; lo.height = h; const lg = lo.getContext('2d'), im = lg.createImageData(w, h);
@@ -732,7 +747,7 @@ function drawRegion(g) {
     const edge = !inside(x - 2, y) || !inside(x + 2, y) || !inside(x, y - 2) || !inside(x, y + 2);
     o[i] = 227; o[i + 1] = edge ? 0 : 22; o[i + 2] = edge ? 0 : 27; o[i + 3] = edge ? 255 : 90;
   }
-  hg.putImageData(out, 0, 0); g.drawImage(hi, 0, 0);
+  hg.putImageData(out, 0, 0); return hi;
 }
 
 // ===== 聚焦參數（兩個畫面共用一組） =====
@@ -801,7 +816,7 @@ function paramsChanged() {
   reTimer = setTimeout(async () => {
     if (needsDets() && sectors.length) { await ensurePanoDets(); if (lastPhoto && !photoDets) await ensurePhotoDets(); }
     analyze();
-    if ($('sAnalyze').classList.contains('on') && anaBase) { const cv = $('panoAna'), w1 = cv.parentElement, sl = w1.scrollLeft; renderPano(cv, null); anaBase.getContext('2d').drawImage(cv, 0, 0); chosen = null; $('bChoose').disabled = true; w1.scrollLeft = sl; }
+    if ($('sAnalyze').classList.contains('on') && anaBase) { const cv = $('panoAna'), w1 = cv.parentElement, sl = w1.scrollLeft; renderPano(cv, null); anaBase.getContext('2d').drawImage(cv, 0, 0); w1.scrollLeft = sl; }
     if ($('sSpace').classList.contains('on')) { const w2 = $('panoFinal').parentElement, sl = w2.scrollLeft; renderPano($('panoFinal'), lastShot); w2.scrollLeft = sl; if (lastPhoto) makeRecord(lastPhoto, crayonVer); prepareSave(); }
   }, 120);
 }
@@ -1014,7 +1029,8 @@ function drawPanels(g, S, curHead, curPitch) {
 //   對著開口停一下，蠟筆塗鴉才會慢慢浮出來；看不到開口時，畫面邊緣偶爾閃一下蠟筆，提示光從哪邊來
 //   &look=sheets 改回片狀物
 // =====================================================================
-const LOOK = QS.get('look') === 'sheets' ? 'sheets' : 'obscura';
+const LOOK = ['sheets', 'obscura'].includes(QS.get('look')) ? QS.get('look') : 'focus';   // 預設：拍攝時跟著鏡頭顯示紅色聚焦區
+COND_ZH.focus = '聚焦提示';
 let apertures = [], chosen = null, anaBase = null;
 
 function makeApertures(c, t) {
@@ -1026,16 +1042,37 @@ function makeApertures(c, t) {
 
 async function afterScan() {
   if (needsDets()) { $('scanInfo').textContent = '辨識物件中…'; await ensurePanoDets(); }
-  cond = CONDS.includes(QS.get('cond')) ? QS.get('cond') : CONDS[Math.random() * 3 | 0];
-  targets = findTargets(); panels = makePanels(cond, targets); apertures = makeApertures(cond, targets);
-  if (cond === 'frame' && !apertures.length) cond = 'none';
+  chosen = null; show('sAnalyze'); buildThemeChips(); runAnalysis();
+}
+function decideCond() {                                       // 主題選好之後才決定目標方向
+  cond = LOOK === 'focus' ? 'focus' : CONDS.includes(QS.get('cond')) ? QS.get('cond') : CONDS[Math.random() * 3 | 0];
+  targets = findTargets(); panels = LOOK === 'sheets' ? makePanels(cond, targets) : []; apertures = LOOK === 'obscura' ? makeApertures(cond, targets) : [];
+  if (cond === 'frame' && (LOOK === 'sheets' ? !panels.length : !apertures.length)) cond = 'none';
   if (cond === 'occlude' && LOOK === 'obscura' && !apertures.length) cond = 'none';
-  chosen = null; show('sAnalyze'); showSwipeHints(); runAnalysis();
+}
+// ----- 分析頁下方：你想關注什麼（全部／人物／動物／顏色）-----
+const PICK = [['auto', '全部'], ['person', '人物'], ['animal', '動物'], ['color', '顏色']];
+function buildThemeChips() {
+  if (!PICK.some(([k]) => k === PARAM.theme)) PARAM.theme = 'auto';
+  $('themeRow').innerHTML = PICK.map(([k, v]) => `<button data-k="${k}" class="${PARAM.theme === k ? 'on' : ''}">${v}</button>`).join('');
+  $('themeColorRow').innerHTML = Object.entries(THEME_COLORS).map(([k, c]) => `<button data-c="${k}" class="${PARAM.color === k ? 'on' : ''}" style="background:${c.css}" aria-label="${c.zh}"></button>`).join('');
+  $('themeColorRow').style.display = PARAM.theme === 'color' ? '' : 'none';
+  $('themeRow').querySelectorAll('button').forEach(b => b.onclick = () => { if (PARAM.theme === b.dataset.k) return; PARAM.theme = b.dataset.k; themeChanged(); });
+  $('themeColorRow').querySelectorAll('button').forEach(b => b.onclick = () => { if (PARAM.color === b.dataset.c) return; PARAM.color = b.dataset.c; themeChanged(); });
+}
+let anaRun = 0;
+async function themeChanged() {
+  buildThemeChips(); setThemeStatus('');
+  for (const id of ['params1', 'params2']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
+  const my = ++anaRun;
+  if (needsDets()) { $('bChoose').disabled = true; await ensurePanoDets(); if (my !== anaRun) return; }
+  else if (PARAM.theme === 'color') setThemeStatus(`找「${THEME_COLORS[PARAM.color].zh}色」的東西`);
+  runAnalysis();
 }
 
 // ----- 分析動畫：一條掃描線由右往左，依序畫出四種線索，最後合起來（約 8 秒）-----
 async function runAnalysis() {
-  const cv = $('panoAna'); $('anaChoose').style.display = 'none'; $('bChoose').disabled = true;
+  const my = ++anaRun, cv = $('panoAna'); $('anaChoose').style.display = 'none'; $('bChoose').disabled = true; cv.parentElement.classList.remove('fit');
   const steps = [...CUES.filter(k => PARAM.use[k] && PARAM.w[k] > 0).map(k => ({ k, txt: `找「${CUE_ZH[k]}」…` })), { k: null, txt: '把線索合起來，找出你周圍的聚焦點…' }];
   const saveUse = { ...PARAM.use };
   const layers = [];
@@ -1044,6 +1081,7 @@ async function runAnalysis() {
     if (st.k) { for (const k of CUES) PARAM.use[k] = k === st.k; }
     const c = document.createElement('canvas'); renderPano(c, null, { bare: true });
     PARAM.use = { ...saveUse }; layers.push(c);
+    if (my !== anaRun) return;
   }
   const base = document.createElement('canvas'); renderPano(base, null, { bare: true, plain: true });
   cv.width = base.width; cv.height = base.height; const g = cv.getContext('2d');
@@ -1059,30 +1097,22 @@ async function runAnalysis() {
         g.drawImage(layers[i], x, 0, cv.width - x, cv.height, x, 0, cv.width - x, cv.height);
         g.fillStyle = '#fff'; g.fillRect(x - 2, 0, 4, cv.height);
         const k = wrap.clientHeight / cv.height; wrap.scrollLeft = x * k - wrap.clientWidth / 2;   // 畫面跟著掃描線
+        if (my !== anaRun) return done();
         f < 1 ? requestAnimationFrame(tick) : done();
       };
       tick();
     });
+    if (my !== anaRun) return;
   }
   renderPano(cv, null); anaBase = document.createElement('canvas'); anaBase.width = cv.width; anaBase.height = cv.height; anaBase.getContext('2d').drawImage(cv, 0, 0);
-  wrap.scrollLeft = wrap.scrollWidth;
-  $('anaText').innerHTML = '紅色是程式認為你周圍<b>最容易被看見</b>的地方。';
-  $('anaChoose').style.display = '';
+  wrap.scrollLeft = 0; wrap.classList.add('fit');            // 掃完：整圈縮小一次看完，不用滑
+  $('anaText').innerHTML = '紅色是程式認為你周圍<b>最容易被看見</b>的地方。換下面的主題會重新掃描。';
+  $('anaChoose').style.display = ''; $('bChoose').disabled = false;
 }
-// 你先選：在全景上點你想拍的地方
-$('panoAna').addEventListener('click', (e) => {
-  if ($('anaChoose').style.display === 'none' || !anaBase) return;
-  const cv = $('panoAna'), r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * cv.width;
-  const bar = 30, sw = (cv.width - x) / PPD;
-  chosen = { swept: +sw.toFixed(1), heading: +sweptToHeading(sw).toFixed(1) };
-  const g = cv.getContext('2d'); g.drawImage(anaBase, 0, 0);
-  const side = HFOV * PPD, top = bar + panoH / 2 - side / 2;
-  g.setLineDash([14, 10]); g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(x - side / 2, Math.max(bar + 2, top), side, Math.min(side, panoH - 4)); g.setLineDash([]);
-  g.fillStyle = '#fff'; g.fillRect(x - side / 2, bar + 4, 120, 30); g.fillStyle = '#111'; g.font = 'bold 18px -apple-system,"PingFang TC",sans-serif'; g.textBaseline = 'middle'; g.fillText('你想拍這裡', x - side / 2 + 10, bar + 19);
-  $('bChoose').disabled = false;
-});
 $('bChoose').onclick = () => {
-  $('shootIntro').innerHTML = cond === 'none' || LOOK === 'sheets' ? '轉過去找你想拍的畫面。' : '你現在在一間<b>暗房</b>裡，只有幾個地方有光進來。<br>轉動手機找畫面，對著亮的地方停一下。';
+  anaRun++; decideCond(); focusLayer = LOOK === 'focus' ? regionLayer() : null; focusFade = 0;
+  $('shootIntro').innerHTML = LOOK === 'focus' ? '轉動手機，<b>紅色</b>是你周圍最容易被看見的地方。<br>找到你想拍的畫面再按快門。'
+    : cond === 'none' || LOOK === 'sheets' ? '轉過去找你想拍的畫面。' : '你現在在一間<b>暗房</b>裡，只有幾個地方有光進來。<br>轉動手機找畫面，對著亮的地方停一下。';
   show('sShoot'); shootLoop();
 };
 
@@ -1162,7 +1192,8 @@ function shootLoop() {
   VIEW.width = VIEW.height = 360;
   if (SIM) { simUpdate(); cur = simView.h; pitch = simView.p; drawPanoWindow(g, cur, pitch, S); VIEW.getContext('2d').drawImage($('ov3'), 0, 0, 360, 360); }
   else if ($('video3').videoWidth) squareFrom($('video3'), VIEW, 360);
-  if (LOOK === 'sheets') drawPanels(g, S, cur, pitch); else drawObscura(g, S, cur, pitch, VIEW);
+  if (LOOK === 'focus') drawFocusView(g, S, cur, pitch);
+  else if (LOOK === 'sheets') drawPanels(g, S, cur, pitch); else drawObscura(g, S, cur, pitch, VIEW);
   if (DEBUG) {                                                // 測試用：下方方位條
     const y = S - 46, span = 180;
     g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, y - 26, S, 52);
@@ -1171,7 +1202,7 @@ function shootLoop() {
       const x = S / 2 + d / span * S; g.fillStyle = `rgba(227,22,27,${.2 + .8 * s.sal})`; g.fillRect(x - 24, y - 18, 48, 36);
     }
     g.fillStyle = '#fff'; g.fillRect(S / 2 - 2, y - 30, 4, 60);
-    $('shootHint').textContent = `情況：${COND_ZH[cond]}　${LOOK === 'sheets' ? '片狀物 ' + panels.length + ' 片' : '開口 ' + apertures.length + ' 個'}`;
+    $('shootHint').textContent = `情況：${COND_ZH[cond]}　${LOOK === 'focus' ? '主題 ' + THEMES[PARAM.theme] : LOOK === 'sheets' ? '片狀物 ' + panels.length + ' 片' : '開口 ' + apertures.length + ' 個'}`;
   } else $('shootHint').textContent = '';
   requestAnimationFrame(shootLoop);
 }
@@ -1195,7 +1226,7 @@ $('bShot2').onclick = async () => {
   const rel = (t) => t ? +angDiff(shotHead, t.heading).toFixed(1) : null;   // 你拍的方向和目標差幾度（＋＝在右邊）
   if (SIM) { $('status4').textContent = '模擬模式：這次沒有上傳。'; return; }
   upload({ mode: 'space', fx: 'panorama-' + cond, space: {
-    condition: cond, look: LOOK, panels: LOOK === 'sheets' ? panels : [], apertures, chosen, shotVsChosen: chosen ? +angDiff(shotHead, chosen.heading).toFixed(1) : null, targets, crayon: crayonVer, crayonColor,
+    condition: cond, look: LOOK, theme: PARAM.theme, themeColor: PARAM.theme === 'color' ? PARAM.color : null, panels: LOOK === 'sheets' ? panels : [], apertures, chosen, shotVsChosen: chosen ? +angDiff(shotHead, chosen.heading).toFixed(1) : null, targets, crayon: crayonVer, crayonColor,
     shotVsFocus: rel(targets.focus), shotVsBridge: rel(targets.bridge), shotVsOverlooked: rel(targets.overlooked),
     focusParams: JSON.parse(JSON.stringify(PARAM)), photoDets: photoDets || null, panoDets: regionMaps && regionMaps.dets || null, trained: TRAINED ? { n: TRAINED.n, iou: TRAINED.iou, date: TRAINED.date, version: TRAINED.version || null } : null,
     startHeading: +h0.toFixed(1), shotHeading: shot.heading, shotSwept: +sw.toFixed(1), headingAbsolute: headAbs, geo, hfov: HFOV, bridgeBearing: bridgeBearing(),
@@ -1395,6 +1426,20 @@ function simUpdate() {                         // 手機轉動 → 在全景裡�
     simView.h = (simBase.h + angDiff(head, simBase.head) + 360) % 360; simView.p = simBase.p + (beta - simBase.beta);
   }
   simClamp();
+}
+// 拍攝時：把全景上的紅色聚焦區，依你現在鏡頭的方向切出來疊在畫面上
+let focusLayer = null, focusFade = 0;
+function drawFocusView(g, S, hd, pt) {
+  if (!focusLayer) return;
+  let s = -angDiff(hd, h0); if (s < 0) s += 360;
+  const W = focusLayer.width, side = HFOV * PPD, cx = W - s * PPD, cy = panoH / 2 - pt * PPD;
+  focusFade = Math.min(1, focusFade + .04);                   // 進入拍攝時慢慢浮現
+  g.save(); g.globalAlpha = focusFade;
+  for (const off of [-W, 0, W]) {
+    const sx = cx - side / 2 + off; if (sx > W || sx + side < 0) continue;
+    g.drawImage(focusLayer, sx, cy - side / 2, side, side, 0, 0, S, S);
+  }
+  g.restore();
 }
 function drawPanoWindow(g, hd, pt, S) {        // 從全景切出你現在看到的正方形畫面
   let s = -angDiff(hd, h0); if (s < 0) s += 360;
