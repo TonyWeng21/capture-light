@@ -31,8 +31,9 @@
   .stage .flash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; }
   .panoPrev { width:min(92vw,520px); background:#111; border-radius:4px; overflow:hidden; }
   .panoPrev canvas { display:block; width:100%; height:auto; }
-  .stage.tall { aspect-ratio:3/4; width:min(92vw, 520px, calc((100svh - 380px) * .75)); }
+  .stage.tall { aspect-ratio:3/4; width:min(92vw, 520px, calc((100svh - 430px) * .75)); }
   #sScan, #sShoot, #sSpace, #sRing { padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
+  #sScan, #sShoot { padding-bottom:calc(200px + env(safe-area-inset-bottom)); }
   .panoWrap { width:min(96vw,720px); overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:4px; background:#111; }
   .panoBox { position:relative; }
   .swipeHint { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:rgba(0,0,0,.72); color:#fff; padding:7px 16px; border-radius:999px; font-size:14px; white-space:nowrap; pointer-events:none; animation:nudge 1.4s ease-in-out infinite; transition:opacity .4s; }
@@ -42,7 +43,8 @@
   #saveView.on { display:flex; }
   #saveView img { max-width:100%; max-height:60vh; -webkit-touch-callout:default; }
   .panoWrap canvas { display:block; height:260px; width:auto; max-width:none; }
-  .shutter.rec { background:#fff; position:relative; }
+  .shutter.rec { background:#fff; }
+  #bPano, #bShot2 { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(96px + env(safe-area-inset-bottom)); z-index:5; }
   .shutter.rec.on { background:var(--red); border-color:#fff; }
   body:not(.debug) .params { display:none; }
   .params { width:min(92vw,520px); background:#151515; border-radius:6px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ddd; }
@@ -60,6 +62,7 @@
   .chips button.on { border-color:#fff; background:var(--red); color:#fff; }
   .chips .row.colors button { width:42px; height:42px; padding:0; border-radius:50%; }
   .chips .row.colors button.on { border-color:#fff; box-shadow:0 0 0 2px #000 inset; }
+  .chips button.pri { background:var(--red); color:#fff; padding:12px 28px; font-size:16px; }
   .chips .q { text-align:center; font-size:14px; color:#ccc; }
   .chips .st { text-align:center; font-size:12px; color:#9a9a9a; min-height:1em; }
   .cards { display:flex; flex-direction:column; gap:8px; width:min(92vw,520px); }
@@ -88,9 +91,9 @@
   <div class="sub">STEP 1 · PANORAMA</div>
   <div class="panoPrev"><canvas id="panoPrev" width="900" height="170"></canvas></div>
   <div class="stage tall"><video id="video2" playsinline muted autoplay></video><canvas id="ov2" width="720" height="960"></canvas></div>
-  <button class="shutter rec" id="bPano" aria-label="開始／停止環景"></button>
   <div id="scanInfo">按下按鈕，手機直拿、保持水平，<br>原地<b>慢慢往左轉</b>一圈。</div>
   <p class="hint" id="scanHint">轉滿一圈會自動停止；中途也可以再按一次結束。</p>
+  <button class="shutter rec" id="bPano" aria-label="開始／停止環景"></button>
   <div class="row" id="adminRow" style="display:none"><button id="bSetBridge">把現在對著的方向設為淡江大橋</button><span class="hint" id="adminInfo"></span></div>
 </section>
 
@@ -120,9 +123,11 @@
     <div class="row" id="themeRow"></div>
     <div class="row colors" id="themeColorRow" style="display:none"></div>
     <div class="st" data-themestatus></div>
+    <div class="row"><button class="pri" id="bAnalyze">開始分析</button></div>
   </div>
   <div id="anaChoose" style="display:none;flex-direction:column;align-items:center;gap:10px">
     <button class="pri" id="bChoose" disabled>開始拍攝</button>
+    <button id="bReTheme" style="font-size:13px;padding:7px 14px">換一個主題重新分析</button>
   </div>
   <div class="params" id="params1"></div>
 </section>
@@ -1042,8 +1047,21 @@ function makeApertures(c, t) {
 
 async function afterScan() {
   if (needsDets()) { $('scanInfo').textContent = '辨識物件中…'; await ensurePanoDets(); }
-  chosen = null; show('sAnalyze'); buildThemeChips(); runAnalysis();
+  chosen = null; show('sAnalyze'); pickTheme();
 }
+// 第一步：先選你想關注什麼（全景先只顯示照片，沒有紅色）
+function pickTheme() {
+  anaRun++; buildThemeChips(); setThemeStatus(PARAM.theme === 'color' ? `找「${THEME_COLORS[PARAM.color].zh}色」的東西` : '');
+  const cv = $('panoAna'); renderPano(cv, null, { bare: true, plain: true }); cv.parentElement.scrollLeft = 0; cv.parentElement.classList.add('fit');
+  $('anaText').innerHTML = '這是你剛剛轉的一圈。<b>先選你想關注什麼</b>，再開始分析。';
+  $('anaTheme').style.display = ''; $('anaChoose').style.display = 'none';
+}
+$('bAnalyze').onclick = async () => {
+  $('anaTheme').style.display = 'none';
+  if (needsDets()) { $('anaText').textContent = '辨識物件中…（第一次要下載模型）'; await ensurePanoDets(); }
+  runAnalysis();
+};
+$('bReTheme').onclick = () => pickTheme();
 function decideCond() {                                       // 主題選好之後才決定目標方向
   cond = LOOK === 'focus' ? 'focus' : CONDS.includes(QS.get('cond')) ? QS.get('cond') : CONDS[Math.random() * 3 | 0];
   targets = findTargets(); panels = LOOK === 'sheets' ? makePanels(cond, targets) : []; apertures = LOOK === 'obscura' ? makeApertures(cond, targets) : [];
@@ -1057,17 +1075,13 @@ function buildThemeChips() {
   $('themeRow').innerHTML = PICK.map(([k, v]) => `<button data-k="${k}" class="${PARAM.theme === k ? 'on' : ''}">${v}</button>`).join('');
   $('themeColorRow').innerHTML = Object.entries(THEME_COLORS).map(([k, c]) => `<button data-c="${k}" class="${PARAM.color === k ? 'on' : ''}" style="background:${c.css}" aria-label="${c.zh}"></button>`).join('');
   $('themeColorRow').style.display = PARAM.theme === 'color' ? '' : 'none';
-  $('themeRow').querySelectorAll('button').forEach(b => b.onclick = () => { if (PARAM.theme === b.dataset.k) return; PARAM.theme = b.dataset.k; themeChanged(); });
-  $('themeColorRow').querySelectorAll('button').forEach(b => b.onclick = () => { if (PARAM.color === b.dataset.c) return; PARAM.color = b.dataset.c; themeChanged(); });
+  $('themeRow').querySelectorAll('button').forEach(b => b.onclick = () => { PARAM.theme = b.dataset.k; themeChanged(); });
+  $('themeColorRow').querySelectorAll('button').forEach(b => b.onclick = () => { PARAM.color = b.dataset.c; themeChanged(); });
 }
 let anaRun = 0;
-async function themeChanged() {
-  buildThemeChips(); setThemeStatus('');
+function themeChanged() {                                     // 只改選擇，按「開始分析」才跑
+  buildThemeChips(); setThemeStatus(PARAM.theme === 'color' ? `找「${THEME_COLORS[PARAM.color].zh}色」的東西` : '');
   for (const id of ['params1', 'params2']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
-  const my = ++anaRun;
-  if (needsDets()) { $('bChoose').disabled = true; await ensurePanoDets(); if (my !== anaRun) return; }
-  else if (PARAM.theme === 'color') setThemeStatus(`找「${THEME_COLORS[PARAM.color].zh}色」的東西`);
-  runAnalysis();
 }
 
 // ----- 分析動畫：一條掃描線由右往左，依序畫出四種線索，最後合起來（約 8 秒）-----
@@ -1106,7 +1120,7 @@ async function runAnalysis() {
   }
   renderPano(cv, null); anaBase = document.createElement('canvas'); anaBase.width = cv.width; anaBase.height = cv.height; anaBase.getContext('2d').drawImage(cv, 0, 0);
   wrap.scrollLeft = 0; wrap.classList.add('fit');            // 掃完：整圈縮小一次看完，不用滑
-  $('anaText').innerHTML = '紅色是程式認為你周圍<b>最容易被看見</b>的地方。換下面的主題會重新掃描。';
+  $('anaText').innerHTML = PARAM.theme === 'auto' ? '紅色是程式認為你周圍<b>最容易被看見</b>的地方。' : `紅色是你周圍的「<b>${PARAM.theme === 'color' ? THEME_COLORS[PARAM.color].zh + '色' : THEMES[PARAM.theme]}</b>」裡最醒目的地方。`;
   $('anaChoose').style.display = ''; $('bChoose').disabled = false;
 }
 $('bChoose').onclick = () => {
