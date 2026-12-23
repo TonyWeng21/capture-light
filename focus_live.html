@@ -54,8 +54,8 @@
   .prow .v { width:34px; text-align:right; color:#9a9a9a; font-variant-numeric:tabular-nums; }
   .prow button { font-size:13px; padding:7px 12px; }
   #anaChoose[style*='display: flex'], #anaChoose:not([style*='none']) { display:flex; }
-  #sAnalyze .panoWrap { overflow:hidden; touch-action:none; }
-  #sAnalyze .panoWrap.fit canvas { width:100%; height:auto; }
+  #sAnalyze .panoWrap.locked { overflow:hidden; touch-action:none; }
+  #sAnalyze .panoWrap canvas { height:300px; }
   .chips { width:min(92vw,520px); display:flex; flex-direction:column; gap:8px; }
   .chips .row { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
   .chips button { font-size:15px; padding:9px 16px; background:#222; color:#eee; border:2px solid transparent; }
@@ -116,7 +116,7 @@
 <section class="scr" id="sAnalyze">
   <h1>你的環景</h1>
   <div class="sub">STEP 2 · READING WHAT SURROUNDS YOU</div>
-  <div class="panoBox"><div class="panoWrap"><canvas id="panoAna"></canvas></div></div>
+  <div class="panoBox"><div class="panoWrap"><canvas id="panoAna"></canvas></div><div class="swipeHint off">← 左右滑動，看完整環景 →</div></div>
   <div class="legend" id="anaText"></div>
   <div class="chips" id="anaTheme">
     <div class="q">你想關注什麼？</div>
@@ -1052,7 +1052,7 @@ async function afterScan() {
 // 第一步：先選你想關注什麼（全景先只顯示照片，沒有紅色）
 function pickTheme() {
   anaRun++; buildThemeChips(); setThemeStatus(PARAM.theme === 'color' ? `找「${THEME_COLORS[PARAM.color].zh}色」的東西` : '');
-  const cv = $('panoAna'); renderPano(cv, null, { bare: true, plain: true }); cv.parentElement.scrollLeft = 0; cv.parentElement.classList.add('fit');
+  const cv = $('panoAna'); renderPano(cv, null, { bare: true, plain: true }); cv.parentElement.classList.remove('locked'); cv.parentElement.scrollLeft = cv.parentElement.scrollWidth; showSwipeHints();
   $('anaText').innerHTML = '這是你剛剛轉的一圈。<b>先選你想關注什麼</b>，再開始分析。';
   $('anaTheme').style.display = ''; $('anaChoose').style.display = 'none';
 }
@@ -1086,7 +1086,7 @@ function themeChanged() {                                     // 只改選擇，
 
 // ----- 分析動畫：一條掃描線由右往左，依序畫出四種線索，最後合起來（約 8 秒）-----
 async function runAnalysis() {
-  const my = ++anaRun, cv = $('panoAna'); $('anaChoose').style.display = 'none'; $('bChoose').disabled = true; cv.parentElement.classList.remove('fit');
+  const my = ++anaRun, cv = $('panoAna'); $('anaChoose').style.display = 'none'; $('bChoose').disabled = true; cv.parentElement.classList.add('locked'); document.querySelectorAll('#sAnalyze .swipeHint').forEach(h => h.classList.add('off'));
   const steps = [...CUES.filter(k => PARAM.use[k] && PARAM.w[k] > 0).map(k => ({ k, txt: `找「${CUE_ZH[k]}」…` })), { k: null, txt: '把線索合起來，找出你周圍的聚焦點…' }];
   const saveUse = { ...PARAM.use };
   const layers = [];
@@ -1119,7 +1119,7 @@ async function runAnalysis() {
     if (my !== anaRun) return;
   }
   renderPano(cv, null); anaBase = document.createElement('canvas'); anaBase.width = cv.width; anaBase.height = cv.height; anaBase.getContext('2d').drawImage(cv, 0, 0);
-  wrap.scrollLeft = 0; wrap.classList.add('fit');            // 掃完：整圈縮小一次看完，不用滑
+  wrap.classList.remove('locked'); wrap.scrollLeft = wrap.scrollWidth; showSwipeHints();   // 掃完：可以左右滑
   $('anaText').innerHTML = PARAM.theme === 'auto' ? '紅色是程式認為你周圍<b>最容易被看見</b>的地方。' : `紅色是你周圍的「<b>${PARAM.theme === 'color' ? THEME_COLORS[PARAM.color].zh + '色' : THEMES[PARAM.theme]}</b>」裡最醒目的地方。`;
   $('anaChoose').style.display = ''; $('bChoose').disabled = false;
 }
