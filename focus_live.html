@@ -128,6 +128,14 @@
     <div class="st" data-themestatus></div>
     <div class="row"><button class="pri" id="bAnalyze">開始分析</button></div>
   </div>
+  <div id="genBox" style="display:none;width:min(96vw,720px);flex-direction:column;gap:8px;align-items:center">
+    <h2 style="font-size:16px;margin:10px 0 0;color:#ddd">由你的觀點生成的空間</h2>
+    <p class="hint" id="genInfo" style="text-align:center"></p>
+    <canvas class="genPlan" width="720" height="720" style="width:min(92vw,520px);height:auto;border-radius:4px;background:#f4f1ea"></canvas>
+    <canvas class="genElev" width="1440" height="420" style="width:min(96vw,720px);height:auto;border-radius:4px;background:#f4f1ea"></canvas>
+    <div class="legend">上：平面圖（從正上方看）。下：展開立面圖（站在中間轉一圈看到的牆，攤平）。藍色＝牆，擋住大家都看的方向；開口開在被忽略、但值得看的地方，從開口看出去的就是你環景裡的那一塊。開口越深，代表那裡越值得看。</div>
+    <div class="row"><button class="bSavePlanG">儲存平面圖</button><button class="bSaveElev">儲存展開立面</button><button class="bObj">下載 3D 模型（OBJ，給 Rhino）</button></div>
+  </div>
   <div id="anaChoose" style="display:none;flex-direction:column;align-items:center;gap:10px">
     <button class="pri" id="bChoose" disabled>開始拍攝</button>
     <button id="bReTheme" style="font-size:13px;padding:7px 14px">換一個主題重新分析</button>
@@ -179,10 +187,11 @@
   <p class="hint" id="vrHint" style="text-align:center">轉動手機或用手指拖曳看四周。右下角按鈕可以進 VR。</p>
   <div class="chips"><div class="row" id="vrToggles"></div></div>
   <div class="row"><button id="vrFwd">往前走</button><button id="vrBwd">往後退</button><button id="vrBack">回到原點</button><button id="vrToRec">返回紀錄</button></div>
-  <h2 style="font-size:16px;margin:14px 0 0;color:#ddd">平面圖（從正上方看）</h2>
-  <canvas id="planCv" width="720" height="720" style="width:min(92vw,520px);height:auto;border-radius:4px;background:#f4f1ea"></canvas>
-  <div class="legend">黑線＝每個方向最近的東西（估計）・紅色扇形＝你拍的方向・藍色弧＝遮擋片・紅點＝程式判斷的醒目方向。距離是 AI 估的，大概的比例，不是精準測量。</div>
-  <div class="row"><button id="bSavePlan">儲存平面圖</button></div>
+  <h2 style="font-size:16px;margin:14px 0 0;color:#ddd">平面圖與展開立面</h2>
+  <canvas id="planCv" class="genPlan" width="720" height="720" style="width:min(92vw,520px);height:auto;border-radius:4px;background:#f4f1ea"></canvas>
+  <canvas class="genElev" width="1440" height="420" style="width:min(96vw,720px);height:auto;border-radius:4px;background:#f4f1ea"></canvas>
+  <div class="legend">藍色＝生成的牆・開口＝被忽略的方向・紅色扇形＝你拍的方向・灰線＝每個方向最近的東西（AI 估計，大概的比例）。</div>
+  <div class="row"><button id="bSavePlan" class="bSavePlanG">儲存平面圖</button><button class="bSaveElev">儲存展開立面</button><button class="bObj">下載 3D 模型（OBJ）</button></div>
 </section>
 
 <section class="scr" id="sCam">
@@ -1160,7 +1169,7 @@ function drawPanels(g, S, curHead, curPitch) {
 //   &look=sheets 改回片狀物
 // =====================================================================
 const LOOK = ['sheets', 'obscura', 'focus'].includes(QS.get('look')) ? QS.get('look') : 'guide';   // 預設：藍色遮擋片＋停下來才出現的即時紅色聚焦
-COND_ZH.guide = '藍色遮擋＋即時聚焦'; COND_ZH['occlude-live'] = '即時藍色遮擋';
+COND_ZH.guide = '藍色遮擋＋即時聚焦'; COND_ZH['occlude-live'] = '即時藍色遮擋'; COND_ZH.room = '生成的房間';
 COND_ZH.focus = '聚焦提示';
 let apertures = [], chosen = null, anaBase = null, shotPitch = 0;
 
@@ -1180,7 +1189,7 @@ function pickTheme() {
   anaRun++; buildThemeChips(); setThemeStatus(PARAM.theme === 'color' ? `找「${THEME_COLORS[PARAM.color].zh}色」的東西` : '');
   const cv = $('panoAna'); renderPano(cv, null, { bare: true, plain: true }); cv.parentElement.classList.remove('locked'); cv.parentElement.scrollLeft = cv.parentElement.scrollWidth; showSwipeHints();
   $('anaText').innerHTML = '這是你剛剛轉的一圈。<b>先選你想關注什麼</b>，再開始分析。';
-  $('anaTheme').style.display = ''; $('anaChoose').style.display = 'none';
+  $('anaTheme').style.display = ''; $('anaChoose').style.display = 'none'; $('genBox').style.display = 'none';
 }
 $('bAnalyze').onclick = async () => {
   $('anaTheme').style.display = 'none';
@@ -1191,7 +1200,8 @@ $('bReTheme').onclick = () => pickTheme();
 function decideCond() {                                       // 主題選好之後才決定目標方向
   cond = LOOK === 'focus' ? 'focus' : LOOK === 'guide' ? (QS.get('cond') === 'none' ? 'none' : 'occlude') : CONDS.includes(QS.get('cond')) ? QS.get('cond') : CONDS[Math.random() * 3 | 0];
   targets = findTargets(); panels = (LOOK === 'sheets' || LOOK === 'guide') && !OCC_LIVE ? makePanels(cond, targets) : [];
-  if (OCC_LIVE && LOOK === 'guide') cond = 'occlude-live'; apertures = LOOK === 'obscura' ? makeApertures(cond, targets) : [];
+  if (OCC_LIVE && LOOK === 'guide') cond = 'occlude-live';
+  if (LOOK === 'guide' && !OCC_LIVE && cond !== 'none' && ROOM) { cond = 'room'; panels = []; } apertures = LOOK === 'obscura' ? makeApertures(cond, targets) : [];
   if (cond === 'frame' && (LOOK === 'sheets' ? !panels.length : !apertures.length)) cond = 'none';
   if (cond === 'occlude' && LOOK === 'obscura' && !apertures.length) cond = 'none';
 }
@@ -1248,12 +1258,12 @@ async function runAnalysis() {
   renderPano(cv, null); anaBase = document.createElement('canvas'); anaBase.width = cv.width; anaBase.height = cv.height; anaBase.getContext('2d').drawImage(cv, 0, 0);
   wrap.classList.remove('locked'); wrap.scrollLeft = wrap.scrollWidth; showSwipeHints();   // 掃完：可以左右滑
   $('anaText').innerHTML = PARAM.theme === 'auto' ? '紅色是程式認為你周圍<b>最容易被看見</b>的地方。' : `紅色是你周圍的「<b>${PARAM.theme === 'color' ? THEME_COLORS[PARAM.color].zh + '色' : THEMES[PARAM.theme]}</b>」裡最醒目的地方。`;
-  $('anaChoose').style.display = ''; $('bChoose').disabled = false;
+  $('anaChoose').style.display = ''; targets = findTargets(); generateSpace();
 }
 $('bChoose').onclick = () => {
   anaRun++; decideCond(); alignPrep(); focusLayer = LOOK === 'focus' ? regionLayer() : null; focusFade = 0;
   lf.still = 0; lf.alpha = 0; lf.cv = null; lf.dets = null;
-  $('shootIntro').innerHTML = LOOK === 'guide' && OCC_LIVE ? '轉動手機找你想拍的畫面。<br>停下來時，<b>藍色</b>會擋住畫面裡最醒目的東西。' : LOOK === 'guide' ? (cond === 'none' ? '轉動手機找你想拍的畫面。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。' : '<b>藍色片</b>擋住的是大家最常看的地方。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。')
+  $('shootIntro').innerHTML = cond === 'room' ? '你現在站在剛剛生成的房間裡。<b>藍色牆</b>擋住大家都看的方向，<br>從<b>開口</b>才看得到外面；停下來看一下，<b>紅色</b>會標出最醒目的東西。' : LOOK === 'guide' && OCC_LIVE ? '轉動手機找你想拍的畫面。<br>停下來時，<b>藍色</b>會擋住畫面裡最醒目的東西。' : LOOK === 'guide' ? (cond === 'none' ? '轉動手機找你想拍的畫面。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。' : '<b>藍色片</b>擋住的是大家最常看的地方。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。')
     : LOOK === 'focus' ? '轉動手機，<b>紅色</b>是你周圍最容易被看見的地方。<br>找到你想拍的畫面再按快門。'
     : cond === 'none' || LOOK === 'sheets' ? '轉過去找你想拍的畫面。' : '你現在在一間<b>暗房</b>裡，只有幾個地方有光進來。<br>轉動手機找畫面，對著亮的地方停一下。';
   show('sShoot'); shootLoop();
@@ -1401,6 +1411,7 @@ function depthMesh(canvas, a0, a1, e0, e1, uvOf, scale) {     // 一張貼圖的
 }
 // ---- 平面圖（正交，從正上方看）：你站的位置、四周多遠、你拍的方向、藍色遮擋、紅色聚焦 ----
 function drawPlan() {
+  if (ROOM) return;                                          // 有生成的房間就用 genDraw 的平面圖
   const cv = $('planCv'), S = 720, g = cv.getContext('2d'), G = depthGrid; cv.width = cv.height = S;
   g.fillStyle = '#f4f1ea'; g.fillRect(0, 0, S, S);
   const near = []; for (let a = 0; a < G.deg; a++) { let m = 1e9; for (let k = 0; k < G.NE; k++) { const e = G.eTop - k - .5; if (Math.abs(e) < 14) m = Math.min(m, G.H[a * G.NE + k]); } near.push(m); }
@@ -1423,6 +1434,200 @@ function drawPlan() {
   g.fillStyle = '#111'; g.fillRect(S - 40 - 5 * k, S - 30, 5 * k, 6); g.fillText('5 m', S - 40 - 5 * k, S - 56);
   cv.toBlob(b => { if (b) saveFiles.plan = new File([b], 'capture-light-plan.jpg', { type: 'image/jpeg' }); }, 'image/jpeg', .92);
 }
+
+// =====================================================================
+// 由觀點生成空間：一間圍著你的暗箱房間
+//   範圍：牆離你多遠＝每個方向最近的東西（深度）× 0.85，限制在 1.5～5 m
+//   方位：大家都看的方向（程式最醒目、淡江大橋）是牆；被忽略、但有內容的方向開口
+//   深淺：開口往內的深度＝那個方向值得看的程度（越值得看，框越深）
+//   正交：平面圖＋展開立面；3D 模型可匯出 OBJ
+// =====================================================================
+const ROOM_STEP = 2.5, CEIL = 2.7;                             // 每 2.5° 一段牆；天花板離地 2.7 m
+let ROOM = null;
+const wrapA = (a) => ((a % 360) + 540) % 360 - 180;            // 角度換到 -180～180
+function roomR(a) { const R = ROOM.r, n = R.length, f = ((a % 360) + 360) % 360 / ROOM_STEP, i = Math.floor(f) % n, t = f - Math.floor(f); return R[i] * (1 - t) + R[(i + 1) % n] * t; }
+function makeRoom() {
+  const h = phoneH(), n = 360 / ROOM_STEP, raw = new Float32Array(n);
+  for (let i = 0; i < n; i++) {                                // 範圍：每個方向水平面附近最近的東西
+    const a = i * ROOM_STEP; let m = 3 / .85;
+    if (depthGrid) { m = 1e9; for (let e = -12; e <= 12; e += 4) m = Math.min(m, depthH(a, e)); }
+    raw[i] = Math.max(1.5, Math.min(5, m * .85));
+  }
+  const r = new Float32Array(n), K = 4;                         // 左右平滑（±10°），牆不要鋸齒
+  for (let i = 0; i < n; i++) { let q = 0; for (let k = -K; k <= K; k++) q += raw[(i + k + n) % n]; r[i] = q / (2 * K + 1); }
+  // 方位：哪裡是牆、哪裡開口
+  const famous = [targets.focus, targets.bridge].filter(Boolean).map(t => ({ ...t, a: relA(t.heading) }));
+  const cand = [];
+  if (targets.overlooked) cand.push({ ...targets.overlooked, score: .8, kind: 'overlooked' });
+  for (const pk of (targets.peaks || [])) cand.push({ ...pk, kind: 'peak' });
+  const ops = [];
+  for (const c of cand) {
+    const a = relA(c.heading);
+    if (famous.some(f => Math.abs(wrapA(a - f.a)) < 35)) continue;          // 大家都看的方向不開
+    if (ops.some(o => Math.abs(wrapA(a - o.a)) < 45)) continue;
+    // 開口大小：這個方向的醒目區域有多寬、多高（限制在合理尺寸）
+    let w = 22, ht = 16;
+    if (regionMaps) {
+      const sal = combineSal(regionMaps), W = regionMaps.w, H = regionMaps.h, used = regionMaps.used;
+      const col = (sw) => Math.max(0, Math.min(W - 1, Math.round((used - sw * PPD) / 4)));
+      const x0 = col(headingToSwept(c.heading)), pk = Math.max(.2, sal[Math.max(0, Math.min(H - 1, Math.round((panoH / 2 - c.pitch * PPD) / 4))) * W + x0]);
+      let L = 0, Rr = 0; const cm = (x) => { let m = 0; for (let y = 0; y < H; y++) m = Math.max(m, sal[y * W + ((x % W) + W) % W]); return m; };
+      while (L < 80 && cm(x0 - L - 1) > pk * .5) L++; while (Rr < 80 && cm(x0 + Rr + 1) > pk * .5) Rr++;
+      w = Math.max(18, Math.min(42, (L + Rr + 1) * 4 / PPD + 8)); ht = Math.max(12, Math.min(30, w * .7));
+    }
+    const score = Math.max(.2, Math.min(1, c.score || .5));
+    ops.push({ a, e: Math.max(-4, Math.min(10, c.pitch || 0)), w, ht: Math.min(ht, 24), score, depth: +(.15 + .6 * score).toFixed(2), kind: c.kind, heading: c.heading });
+    if (ops.length >= 3) break;
+  }
+  ROOM = { r };
+  ops.forEach(o => {                                           // 開口換成公尺（在牆上的位置）
+    const R = roomR(o.a); o.a0 = o.a - o.w / 2; o.a1 = o.a + o.w / 2; o.r = R;
+    o.y0 = Math.max(-h + .15, R * Math.tan(rad(o.e - o.ht / 2))); o.y1 = Math.min(CEIL - h - .15, R * Math.tan(rad(o.e + o.ht / 2)));
+  });
+  ROOM = { h, ceil: CEIL - h, floor: -h, r, ops, famous: famous.map(f => ({ a: +f.a.toFixed(1), heading: f.heading })) };
+  return ROOM;
+}
+const P3 = (a, R, y) => [Math.sin(rad(a)) * R, y, -Math.cos(rad(a)) * R];   // 空間座標（x 右、y 上、-z 前；a＝環景起點往右幾度）
+// 房間的所有面（四邊形）：牆（扣掉開口）、開口的框（深淺）、天花板、地板
+function roomQuads(withCaps) {
+  const Q = [], n = 360 / ROOM_STEP, { floor, ceil } = ROOM;
+  const inOp = (a) => ROOM.ops.find(o => Math.abs(wrapA(a - o.a)) < o.w / 2);
+  for (let i = 0; i < n; i++) {
+    const a0 = i * ROOM_STEP, a1 = a0 + ROOM_STEP, r0 = roomR(a0), r1 = roomR(a1), o = inOp(a0 + ROOM_STEP / 2);
+    const segs = o ? [[floor, o.y0], [o.y1, ceil]] : [[floor, ceil]];
+    for (const [y0, y1] of segs) if (y1 - y0 > .01) Q.push({ t: 'wall', p: [P3(a0, r0, y0), P3(a1, r1, y0), P3(a1, r1, y1), P3(a0, r0, y1)] });
+  }
+  for (const o of ROOM.ops) {                                  // 開口往內的框
+    const d = o.depth, steps = Math.max(2, Math.round(o.w / ROOM_STEP)), A = (k) => o.a0 + (o.a1 - o.a0) * k / steps;
+    for (let k = 0; k < steps; k++) for (const y of [o.y0, o.y1]) { const a = A(k), b = A(k + 1); Q.push({ t: 'reveal', p: [P3(a, roomR(a), y), P3(b, roomR(b), y), P3(b, roomR(b) - d, y), P3(a, roomR(a) - d, y)] }); }
+    for (const a of [o.a0, o.a1]) { const R = roomR(a); Q.push({ t: 'reveal', p: [P3(a, R, o.y0), P3(a, R - d, o.y0), P3(a, R - d, o.y1), P3(a, R, o.y1)] }); }
+  }
+  if (withCaps) for (let i = 0; i < n; i++) {
+    const a0 = i * ROOM_STEP, a1 = a0 + ROOM_STEP;
+    for (const [y, t] of [[ceil, 'ceil'], [floor, 'floor']]) Q.push({ t, p: [[0, y, 0], P3(a0, roomR(a0), y), P3(a1, roomR(a1), y)] });
+  }
+  return Q;
+}
+function roomEdges() {                                         // 黑線：開口的外框＋內框、牆頂與牆腳
+  const L = [], n = 360 / ROOM_STEP;
+  for (let i = 0; i < n; i++) { const a0 = i * ROOM_STEP, a1 = a0 + ROOM_STEP; for (const y of [ROOM.floor, ROOM.ceil]) L.push([P3(a0, roomR(a0), y), P3(a1, roomR(a1), y)]); }
+  for (const o of ROOM.ops) for (const dd of [0, o.depth]) {
+    const steps = Math.max(2, Math.round(o.w / ROOM_STEP)), A = (k) => o.a0 + (o.a1 - o.a0) * k / steps;
+    for (let k = 0; k < steps; k++) { const a = A(k), b = A(k + 1); for (const y of [o.y0, o.y1]) L.push([P3(a, roomR(a) - dd, y), P3(b, roomR(b) - dd, y)]); }
+    for (const a of [o.a0, o.a1]) L.push([P3(a, roomR(a) - dd, o.y0), P3(a, roomR(a) - dd, o.y1)]);
+  }
+  return L;
+}
+// ---- 拍攝畫面上：牆是藍色半透明（一起畫在一張圖上再半透明，重疊的地方才不會變深）----
+const ROOMCV = document.createElement('canvas');
+function drawRoom(g, S, cur, pitch) {
+  if (!ROOM) return; if (!ROOM.q) { ROOM.q = roomQuads(false); ROOM.l = roomEdges(); }
+  const ac = relA(cur), f = [Math.sin(rad(ac)) * Math.cos(rad(pitch)), Math.sin(rad(pitch)), -Math.cos(rad(ac)) * Math.cos(rad(pitch))];
+  const rr = unit(cross(f, [0, 1, 0])), u = cross(rr, f), F = VFOV_SCALE * (S / 720), NEAR = .05;
+  const cam = (P) => [dot(P, rr), dot(P, u), dot(P, f)];
+  const clip = (poly) => { const out = []; for (let i = 0; i < poly.length; i++) { const A = poly[i], B = poly[(i + 1) % poly.length], ia = A[2] >= NEAR, ib = B[2] >= NEAR; if (ia) out.push(A); if (ia !== ib) { const t = (NEAR - A[2]) / (B[2] - A[2]); out.push([A[0] + t * (B[0] - A[0]), A[1] + t * (B[1] - A[1]), NEAR]); } } return out; };
+  const scr = ([x, y, z]) => [S / 2 + F * x / z, S / 2 - F * y / z];
+  ROOMCV.width = ROOMCV.height = S; const c = ROOMCV.getContext('2d');
+  c.fillStyle = SHEET_HEX; c.strokeStyle = SHEET_HEX; c.lineWidth = 1.5;
+  for (const q of ROOM.q) {
+    const pp = clip(q.p.map(cam)); if (pp.length < 3) continue; const pts = pp.map(scr);
+    if (pts.every(([x]) => x < -S) || pts.every(([x]) => x > 2 * S)) continue;
+    c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.fill(); c.stroke();
+  }
+  g.save(); g.globalAlpha = .42; g.drawImage(ROOMCV, 0, 0); g.restore();
+  g.strokeStyle = '#111'; g.lineWidth = 3; g.beginPath();
+  for (const [A, B] of ROOM.l) { let a = cam(A), b = cam(B); if (a[2] < NEAR && b[2] < NEAR) continue; if (a[2] < NEAR || b[2] < NEAR) { const t = (NEAR - a[2]) / (b[2] - a[2]); const m = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), NEAR]; if (a[2] < NEAR) a = m; else b = m; } const [x0, y0] = scr(a), [x1, y1] = scr(b); g.moveTo(x0, y0); g.lineTo(x1, y1); }
+  g.stroke();
+}
+// ---- 平面圖 ----
+function drawPlanRoom(cv) {
+  const S = 720, g = cv.getContext('2d'); cv.width = cv.height = S; g.fillStyle = '#f4f1ea'; g.fillRect(0, 0, S, S);
+  const Rmax = Math.max(...ROOM.r) + .8, k = (S / 2 - 50) / Math.max(3.5, Rmax), C = S / 2;
+  const P = (a, d) => [C + Math.sin(rad(a)) * d * k, C - Math.cos(rad(a)) * d * k];
+  g.strokeStyle = '#ddd6c6'; g.lineWidth = 1; for (let r = 1; r <= Math.ceil(Rmax); r++) { g.beginPath(); g.arc(C, C, r * k, 0, Math.PI * 2); g.stroke(); }
+  if (depthGrid) {                                              // 灰線：真實空間裡每個方向最近的東西
+    g.strokeStyle = '#9c968a'; g.lineWidth = 1.5; g.setLineDash([6, 5]); g.beginPath();
+    for (let a = 0; a <= 360; a += 2) { let m = 1e9; for (let e = -12; e <= 12; e += 4) m = Math.min(m, depthH(a, e)); const [x, y] = P(a, Math.min(m, Rmax + 2)); a ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke(); g.setLineDash([]);
+  }
+  g.fillStyle = 'rgba(28,78,222,.14)'; g.beginPath(); for (let a = 0; a <= 360; a += ROOM_STEP) { const [x, y] = P(a, roomR(a)); a ? g.lineTo(x, y) : g.moveTo(x, y); } g.fill();
+  const inOp = (a) => ROOM.ops.some(o => Math.abs(wrapA(a - o.a)) < o.w / 2);
+  g.strokeStyle = SHEET_HEX; g.lineWidth = 9; g.lineCap = 'butt';
+  for (let a = 0; a < 360; a += ROOM_STEP / 2) { if (inOp(a + ROOM_STEP / 4)) continue; const [x0, y0] = P(a, roomR(a)), [x1, y1] = P(a + ROOM_STEP / 2, roomR(a + ROOM_STEP / 2)); g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+  ROOM.ops.forEach((o, i) => {                                 // 開口：框的深度畫成兩條側邊
+    g.strokeStyle = '#111'; g.lineWidth = 3;
+    for (const a of [o.a0, o.a1]) { const [x0, y0] = P(a, roomR(a)), [x1, y1] = P(a, roomR(a) - o.depth); g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+    g.strokeStyle = 'rgba(17,17,17,.35)'; g.lineWidth = 1; g.setLineDash([4, 6]); const [ex, ey] = P(o.a, roomR(o.a) + 2.2); g.beginPath(); g.moveTo(C, C); g.lineTo(ex, ey); g.stroke(); g.setLineDash([]);
+    const [lx, ly] = P(o.a, roomR(o.a) + .55); g.fillStyle = '#111'; g.font = 'bold 18px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('開口 ' + (i + 1), lx, ly);
+  });
+  for (const f of ROOM.famous) { const [x, y] = P(f.a, roomR(f.a) + .45); g.fillStyle = '#e3161b'; g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.fill(); g.font = '15px -apple-system,"PingFang TC",sans-serif'; g.fillText('大家都看', x, y + 18); }
+  if (lastShot && $('sVR').classList.contains('on')) {
+    const a = relA(lastShot.heading), d = roomR(a);
+    g.fillStyle = 'rgba(227,22,27,.18)'; g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.beginPath(); g.moveTo(C, C); g.arc(C, C, d * k, rad(a - HFOV / 2 - 90), rad(a + HFOV / 2 - 90)); g.closePath(); g.fill(); g.stroke();
+  }
+  g.fillStyle = '#111'; g.beginPath(); g.arc(C, C, 7, 0, Math.PI * 2); g.fill();
+  g.textAlign = 'left'; g.textBaseline = 'top'; g.font = '18px -apple-system,"PingFang TC",sans-serif';
+  g.fillText(`平面圖　眼睛高 ${ROOM.h} m　天花板 ${CEIL} m　每圈 1 m`, 16, 14);
+  if (headAbs) { const [x, y] = P(relA(0), Math.max(3.5, Rmax) * 1.02); g.textAlign = 'center'; g.fillText('N', x, y - 10); g.textAlign = 'left'; }
+  g.fillRect(S - 40 - 2 * k, S - 30, 2 * k, 6); g.fillText('2 m', S - 40 - 2 * k, S - 56);
+}
+// ---- 展開立面：站在中間轉一圈看到的牆，攤平（橫軸＝方位，縱軸＝高度）；開口裡放環景 ----
+function drawElev(cv) {
+  const W = 1440, H = 420, g = cv.getContext('2d'); cv.width = W; cv.height = H; g.fillStyle = '#f4f1ea'; g.fillRect(0, 0, W, H);
+  const L = 50, Rt = W - 20, T = 46, B = H - 50, kx = (Rt - L) / 360, ky = (B - T) / CEIL, X = (a) => L + ((a % 360) + 360) % 360 * kx, Y = (yy) => B - (yy - ROOM.floor) * ky;
+  g.fillStyle = 'rgba(28,78,222,.42)'; g.fillRect(L, Y(ROOM.ceil), Rt - L, Y(ROOM.floor) - Y(ROOM.ceil));
+  ROOM.ops.forEach((o, i) => {
+    const x0 = X(o.a0), x1 = x0 + o.w * kx, y0 = Y(o.y1), y1 = Y(o.y0);
+    g.fillStyle = '#fff'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+    try {                                                       // 從開口看出去的：環景裡那一塊
+      const sw0 = -o.a1, sw1 = -o.a0, e1 = Math.atan2(o.y1, o.r) * 180 / Math.PI, e0 = Math.atan2(o.y0, o.r) * 180 / Math.PI;
+      const sx = PANO_W - ((sw1 % 360) + 360) % 360 * PPD, sy = panoH / 2 - e1 * PPD, sh = (e1 - e0) * PPD;
+      if (sx >= PANO_W - sectors.length * SECT * PPD) g.drawImage(pano, sx, Math.max(0, sy), o.w * PPD, Math.min(panoH, sh), x0, y0, x1 - x0, y1 - y0);
+    } catch (e) {}
+    g.strokeStyle = '#111'; g.lineWidth = 2 + o.depth * 6; g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    g.fillStyle = '#111'; g.font = 'bold 18px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center'; g.fillText(`開口 ${i + 1}　深 ${o.depth} m`, (x0 + x1) / 2, y0 - 10);
+  });
+  for (const f of ROOM.famous) { const x = X(f.a); g.fillStyle = '#e3161b'; g.font = '16px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center'; g.fillText('大家都看（牆）', x, T - 10); g.fillRect(x - 1, T - 4, 2, B - T + 4); }
+  g.strokeStyle = '#111'; g.lineWidth = 2; g.strokeRect(L, Y(ROOM.ceil), Rt - L, Y(ROOM.floor) - Y(ROOM.ceil));
+  g.fillStyle = '#111'; g.font = '15px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center';
+  for (let a = 0; a < 360; a += 45) { g.fillText(`${a}°`, X(a), B + 22); g.fillRect(X(a) - .5, B, 1, 6); }
+  g.fillText('眼睛高度', L - 4 + 40, Y(0) - 6); g.fillRect(L, Y(0), 30, 1.5);
+  g.textAlign = 'left'; g.font = '18px -apple-system,"PingFang TC",sans-serif'; g.fillText('展開立面（0°＝開始環景的方向，往右轉為正）', 16, 12);
+}
+function roomOBJ() {                                           // 公尺；Y 向上（Rhino 匯入時選 Y-up 或自己轉 90°）
+  const Q = roomQuads(true), V = [], Fc = [], groups = { wall: [], reveal: [], ceil: [], floor: [] };
+  for (const q of Q) { const base = V.length; q.p.forEach(p => V.push(p)); groups[q.t].push(q.p.map((_, i) => base + i + 1)); }
+  let t = `# Capture Light 由觀點生成的空間\n# 單位 m，Y 向上；原點＝拍攝者眼睛；-Z＝開始環景的方向\n# 開口：${ROOM.ops.map((o, i) => `${i + 1}:${o.a.toFixed(0)}° 寬${o.w.toFixed(0)}° 深${o.depth}m`).join('  ')}\n`;
+  t += V.map(([x, y, z]) => `v ${x.toFixed(3)} ${y.toFixed(3)} ${z.toFixed(3)}`).join('\n') + '\n';
+  for (const [k, fs] of Object.entries(groups)) if (fs.length) t += `g ${k}\n` + fs.map(f => 'f ' + f.join(' ')).join('\n') + '\n';
+  return t;
+}
+function genDraw() {
+  document.querySelectorAll('.genPlan').forEach(c => drawPlanRoom(c));
+  document.querySelectorAll('.genElev').forEach(c => drawElev(c));
+  const cp = document.querySelector('.genPlan'), ce = document.querySelector('.genElev');
+  cp.toBlob(b => { if (b) saveFiles.plan = new File([b], 'capture-light-plan.jpg', { type: 'image/jpeg' }); }, 'image/jpeg', .92);
+  ce.toBlob(b => { if (b) saveFiles.elev = new File([b], 'capture-light-elevation.jpg', { type: 'image/jpeg' }); }, 'image/jpeg', .92);
+  saveFiles.obj = new File([roomOBJ()], 'capture-light-room.obj', { type: 'text/plain' });
+}
+async function generateSpace() {
+  const my = anaRun; $('bChoose').disabled = true; $('genBox').style.display = 'flex';
+  if (!depthGrid) {
+    try { depthGrid = await buildDepth((t) => { $('genInfo').textContent = '生成空間：' + t + '…'; }); }
+    catch (e) { depthGrid = null; $('genInfo').textContent = '估不出遠近（' + e.message + '），牆先放在 3 m。'; }
+  }
+  if (my !== anaRun) return;
+  try { makeRoom(); genDraw(); } catch (e) { console.error(e); $('genInfo').textContent = '生成空間失敗：' + e.message; ROOM = null; $('bChoose').disabled = false; return; }
+  $('genInfo').textContent = `牆跟著你周圍的範圍（${Math.min(...ROOM.r).toFixed(1)}～${Math.max(...ROOM.r).toFixed(1)} m）；開了 ${ROOM.ops.length} 個開口。拍攝時這些牆就是藍色遮擋，從開口才看得到外面。`;
+  $('bChoose').disabled = false;
+}
+document.querySelectorAll('.bSavePlanG').forEach(b => b.onclick = () => saveCanvas('plan', document.querySelector('.genPlan')));
+document.querySelectorAll('.bSaveElev').forEach(b => b.onclick = () => saveCanvas('elev', document.querySelector('.genElev')));
+document.querySelectorAll('.bObj').forEach(b => b.onclick = async () => {
+  const f = saveFiles.obj || new File([roomOBJ()], 'capture-light-room.obj', { type: 'text/plain' });
+  if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f], title: 'Capture Light 3D' }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+});
 
 // ----- 互動空間（A-Frame，第一次進來才下載）-----
 const AF_SRC = 'https://cdn.jsdelivr.net/npm/aframe@1.7.1/dist/aframe-master.min.js';
@@ -1506,7 +1711,18 @@ async function openVR() {
     const o = document.querySelector('#vrOuter');
     if (o) { o.setAttribute('scale', '1 1 1'); o.setObject3D('mesh', depthMesh(vrCanvas('vrSph'), -360, 0, -89, 89, (a, e) => [1 + a / 360, (e + 90) / 180], 1.03)); }
     drawPlan();
-  } else $('planCv').style.display = 'none';
+  } else if (!ROOM) $('planCv').style.display = 'none';
+  if (ROOM) {
+    const T = AFRAME.THREE, Q = roomQuads(true), pos = [];
+    for (const q of Q) { if (q.t === 'floor') continue; const p = q.p; pos.push(...p[0], ...p[1], ...p[2]); if (p.length === 4) pos.push(...p[0], ...p[2], ...p[3]); }
+    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    const mesh = new T.Mesh(geo, new T.MeshBasicMaterial({ color: SHEET_HEX, transparent: true, opacity: .4, side: T.DoubleSide, depthWrite: false }));
+    const lp = []; for (const [A, B] of roomEdges()) lp.push(...A, ...B);
+    const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.Float32BufferAttribute(lp, 3));
+    const grp = new T.Group(); grp.add(mesh); grp.add(new T.LineSegments(lg, new T.LineBasicMaterial({ color: 0x111111 })));
+    document.querySelector('#vrSheets').setObject3D('room', grp);
+    genDraw();
+  }
   $('vrHint').textContent = depthGrid ? '轉動手機或拖曳看四周；按「往前走」可以走進空間裡（遠近是 AI 估的）。右下角按鈕可以進 VR。' : $('vrHint').textContent;
 }
 $('bVR').onclick = () => openVR();
@@ -1604,7 +1820,7 @@ function shootLoop() {
   if (SIM) { simUpdate(); cur = simView.h; pitch = simView.p; drawPanoWindow(g, cur, pitch, S); VIEW.getContext('2d').drawImage($('ov3'), 0, 0, 360, 360); }
   else if ($('video3').videoWidth) squareFrom($('video3'), VIEW, 360);
   if (!SIM && $('video3').videoWidth) { alignStep(head == null ? h0 : head, pitch); cur = camHead(); }
-  if (LOOK === 'guide') { liveFocus(g, S, cur, pitch); drawPanels(g, S, cur, pitch); }
+  if (LOOK === 'guide') { liveFocus(g, S, cur, pitch); if (cond === 'room') drawRoom(g, S, cur, pitch); else drawPanels(g, S, cur, pitch); }
   else if (LOOK === 'focus') drawFocusView(g, S, cur, pitch);
   else if (LOOK === 'sheets') drawPanels(g, S, cur, pitch); else drawObscura(g, S, cur, pitch, VIEW);
   if (DEBUG) {                                                // 測試用：下方方位條
@@ -1639,7 +1855,7 @@ $('bShot2').onclick = async () => {
   const rel = (t) => t ? +angDiff(shotHead, t.heading).toFixed(1) : null;   // 你拍的方向和目標差幾度（＋＝在右邊）
   if (SIM) { $('status4').textContent = '模擬模式：這次沒有上傳。'; return; }
   upload({ mode: 'space', fx: 'panorama-' + cond, space: {
-    phoneHeight: phoneH(), bodyHeight: bodyCm(),
+    phoneHeight: phoneH(), bodyHeight: bodyCm(), room: ROOM ? { r: Array.from(ROOM.r, v => +v.toFixed(2)), ops: ROOM.ops.map(o => ({ a: +o.a.toFixed(1), heading: o.heading, w: +o.w.toFixed(1), ht: +o.ht.toFixed(1), e: o.e, depth: o.depth, y0: +o.y0.toFixed(2), y1: +o.y1.toFixed(2), kind: o.kind })), famous: ROOM.famous } : null,
     condition: cond, look: LOOK, theme: PARAM.theme, themeColor: PARAM.theme === 'color' ? PARAM.color : null, panels: LOOK === 'sheets' ? panels : [], apertures, chosen, shotVsChosen: chosen ? +angDiff(shotHead, chosen.heading).toFixed(1) : null, targets, crayon: crayonVer, crayonColor,
     shotVsFocus: rel(targets.focus), shotVsBridge: rel(targets.bridge), shotVsOverlooked: rel(targets.overlooked),
     focusParams: JSON.parse(JSON.stringify(PARAM)), photoDets: photoDets || null, panoDets: regionMaps && regionMaps.dets || null, trained: TRAINED ? { n: TRAINED.n, iou: TRAINED.iou, date: TRAINED.date, version: TRAINED.version || null } : null,
