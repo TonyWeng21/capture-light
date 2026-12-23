@@ -496,7 +496,7 @@ function bodyCm() { const v = +$('inHeight').value; return v >= 100 && v <= 220 
 function phoneH() { return +(bodyCm() * .9 / 100).toFixed(2); }          // 手機離地高度（公尺）
 try { const v = localStorage.getItem('cl_height'); if (v) $('inHeight').value = v; } catch (e) {}
 $('inHeight').addEventListener('change', () => { try { localStorage.setItem('cl_height', $('inHeight').value); } catch (e) {} });
-let row = 0, sphere = null, rowCov = new Uint8Array(360), rowLastS = null, simSphere = null;
+let row = 0, sphere = null, rowCov = new Uint8Array(360), rowLastS = null, rowAcc = 0, simSphere = null;
 const angDiff = (a, b) => ((a - b + 540) % 360) - 180;          // a 相對 b，-180～180，正＝在右邊
 let head = null, headAbs = false, beta = null, geo = null;
 let pano = null, panoH = 0, swept = 0, painted = 0, lastHead = null, h0 = 0, sweeping = false, pitchLog = [];
@@ -510,16 +510,22 @@ function camHeading(alpha, beta_, gamma) {
   let h = Math.atan(Vx / Vy); if (Vy < 0) h += Math.PI; else if (Vx < 0) h += 2 * Math.PI;
   return h / d;
 }
-let orientOn = false;
+let orientOn = false, absEvt = false, northOff = null, northS = [];
 function startOrientation() {
   if (orientOn) return; orientOn = true;
   window.addEventListener('deviceorientationabsolute', (e) => {
-    if (e.alpha == null) return; head = camHeading(e.alpha, e.beta, e.gamma); headAbs = true; beta = e.beta;
+    if (e.alpha == null) return; absEvt = true; head = camHeading(e.alpha, e.beta, e.gamma); headAbs = true; beta = e.beta;
   });
   window.addEventListener('deviceorientation', (e) => {
     tilt = { beta: e.beta, gamma: e.gamma }; beta = e.beta;
-    if (e.webkitCompassHeading != null) { head = e.webkitCompassHeading; headAbs = true; }          // iPhone
-    else if (!headAbs && e.alpha != null) head = camHeading(e.alpha, e.beta, e.gamma);             // 沒有指北，只用相對角度
+    if (absEvt || e.alpha == null) return;
+    const hc = camHeading(e.alpha, e.beta, e.gamma);          // iPhone：陀螺儀的相對方向，穩定、仰俯時也準
+    if (e.webkitCompassHeading != null && northOff == null && Math.abs(e.beta - 90) < 25) {   // 指北針只拿來校正一次「北方」
+      northS.push(angDiff(e.webkitCompassHeading, hc));
+      if (northS.length >= 30) { const ss = northS.slice().sort((a, b) => a - b); northOff = ss[ss.length >> 1]; }
+    }
+    headAbs = northOff != null;
+    head = (hc + (northOff || 0) + 360) % 360;
   });
 }
 async function openStream() {
@@ -554,7 +560,7 @@ $('bPano').onclick = () => {
       sphere = document.createElement('canvas'); sphere.width = SW; sphere.height = SH;
       h0 = head; lastHead = head; swept = 0; painted = 0; pitchLog = [];
     }
-    rowCov.fill(0); rowLastS = null;
+    rowCov.fill(0); rowLastS = null; rowAcc = 0;
     sweeping = true; $('bPano').classList.add('on');
   } else if (row === 0) finishSweep(); else finishRow();
 };
@@ -646,15 +652,16 @@ function previewLoop() {
     const dt = Math.max(8, now - (panoT || now - 16));
     speed = speed * .7 + .3 * Math.abs(d) / dt * 1000; fast = speed > FAST_DPS;
     const sNow = ((h0 - head) % 360 + 360) % 360;
-    if (level && rowLastS != null) {
+    if (rowLastS != null) {
       let dd = sNow - rowLastS; if (dd > 180) dd -= 360; if (dd < -180) dd += 360;
-      if (Math.abs(dd) > .2 && Math.abs(dd) < 15) paintSphereSpan(Math.min(rowLastS, rowLastS + dd), Math.max(rowLastS, rowLastS + dd), rowLastS + dd, pitch0);
+      if (Math.abs(dd) < 15) rowAcc += Math.max(0, dd);         // 只算往左轉的量
+      if (level && Math.abs(dd) > .2 && Math.abs(dd) < 15) paintSphereSpan(Math.min(rowLastS, rowLastS + dd), Math.max(rowLastS, rowLastS + dd), rowLastS + dd, pitch0);
     }
     rowLastS = sNow;
-    const cov = rowCov.reduce((a, v) => a + v, 0);
+    const cov = Math.round(Math.max(rowCov.reduce((a, v) => a + v, 0), Math.min(360, rowAcc)));
     const msg = fast ? '太快了，慢一點' : !level ? (pitch > 0 ? '手機往下壓一點，對準紅線' : '手機往上抬一點，對準紅線') : '';
-    $('scanInfo').innerHTML = (msg ? `<b style="color:#e3161b">${msg}</b><br>` : '') + `第 ${row + 1} / 3 圈（${ROW_ZH[row]}）：已拍 ${cov}° / 360°`;
-    if (cov >= 352) finishRow();
+    $('scanInfo').innerHTML = (msg ? `<b style="color:#e3161b">${msg}</b><br>` : '') + `第 ${row + 1} / 3 圈（${ROW_ZH[row]}）：已轉 ${cov}° / 360°<br><span style="font-size:13px;color:#aaa">轉完一圈會自動進下一圈，也可以再按一次按鈕結束</span>`;
+    if (cov >= 350) finishRow();
   }
   if (sweeping && head != null && row === 0) {
     const d = angDiff(head, lastHead); lastHead = head;     // 往左轉 → d 為負
@@ -1153,7 +1160,7 @@ function drawPanels(g, S, curHead, curPitch) {
 //   &look=sheets 改回片狀物
 // =====================================================================
 const LOOK = ['sheets', 'obscura', 'focus'].includes(QS.get('look')) ? QS.get('look') : 'guide';   // 預設：藍色遮擋片＋停下來才出現的即時紅色聚焦
-COND_ZH.guide = '藍色遮擋＋即時聚焦';
+COND_ZH.guide = '藍色遮擋＋即時聚焦'; COND_ZH['occlude-live'] = '即時藍色遮擋';
 COND_ZH.focus = '聚焦提示';
 let apertures = [], chosen = null, anaBase = null, shotPitch = 0;
 
@@ -1183,7 +1190,8 @@ $('bAnalyze').onclick = async () => {
 $('bReTheme').onclick = () => pickTheme();
 function decideCond() {                                       // 主題選好之後才決定目標方向
   cond = LOOK === 'focus' ? 'focus' : LOOK === 'guide' ? (QS.get('cond') === 'none' ? 'none' : 'occlude') : CONDS.includes(QS.get('cond')) ? QS.get('cond') : CONDS[Math.random() * 3 | 0];
-  targets = findTargets(); panels = LOOK === 'sheets' || LOOK === 'guide' ? makePanels(cond, targets) : []; apertures = LOOK === 'obscura' ? makeApertures(cond, targets) : [];
+  targets = findTargets(); panels = (LOOK === 'sheets' || LOOK === 'guide') && !OCC_LIVE ? makePanels(cond, targets) : [];
+  if (OCC_LIVE && LOOK === 'guide') cond = 'occlude-live'; apertures = LOOK === 'obscura' ? makeApertures(cond, targets) : [];
   if (cond === 'frame' && (LOOK === 'sheets' ? !panels.length : !apertures.length)) cond = 'none';
   if (cond === 'occlude' && LOOK === 'obscura' && !apertures.length) cond = 'none';
 }
@@ -1245,7 +1253,7 @@ async function runAnalysis() {
 $('bChoose').onclick = () => {
   anaRun++; decideCond(); focusLayer = LOOK === 'focus' ? regionLayer() : null; focusFade = 0;
   lf.still = 0; lf.alpha = 0; lf.cv = null; lf.dets = null;
-  $('shootIntro').innerHTML = LOOK === 'guide' ? (cond === 'none' ? '轉動手機找你想拍的畫面。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。' : '<b>藍色片</b>擋住的是大家最常看的地方。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。')
+  $('shootIntro').innerHTML = LOOK === 'guide' && OCC_LIVE ? '轉動手機找你想拍的畫面。<br>停下來時，<b>藍色</b>會擋住畫面裡最醒目的東西。' : LOOK === 'guide' ? (cond === 'none' ? '轉動手機找你想拍的畫面。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。' : '<b>藍色片</b>擋住的是大家最常看的地方。<br>停下來看一下，<b>紅色</b>會標出畫面裡最醒目的東西。')
     : LOOK === 'focus' ? '轉動手機，<b>紅色</b>是你周圍最容易被看見的地方。<br>找到你想拍的畫面再按快門。'
     : cond === 'none' || LOOK === 'sheets' ? '轉過去找你想拍的畫面。' : '你現在在一間<b>暗房</b>裡，只有幾個地方有光進來。<br>轉動手機找畫面，對著亮的地方停一下。';
   show('sShoot'); shootLoop();
@@ -1514,7 +1522,8 @@ $('vrToRec').onclick = () => { show('sSpace'); };
 
 // ----- 即時紅色聚焦：停下來約 1 秒，分析鏡頭現在的畫面；一移動就淡掉 -----
 const lf = { cv: null, t: 0, alpha: 0, still: 0, lastH: null, lastP: null, lastT: 0, dets: null, detBusy: false };
-function liveMask(src) {
+const OCC_LIVE = QS.get('occ') === 'live';
+function liveMask(src, rgb) {
   const M = 96, maps = cueMapsFrom(src, 0, 0, src.width, src.height, M, M); maps.dets = lf.dets || [];
   const sal = combineSal(maps), lo = document.createElement('canvas'); lo.width = lo.height = M;
   const lg = lo.getContext('2d'), li = lg.createImageData(M, M);
@@ -1527,21 +1536,21 @@ function liveMask(src) {
   for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
     const i = (y * R + x) * 4; if (d[i] < T) continue;
     const e = !ins(x - 1, y) || !ins(x + 1, y) || !ins(x, y - 1) || !ins(x, y + 1);
-    o[i] = 227; o[i + 1] = e ? 0 : 22; o[i + 2] = e ? 0 : 27; o[i + 3] = e ? 255 : 80;
+    if (e) { o[i] = OCC_LIVE ? 17 : 227; o[i + 1] = OCC_LIVE ? 17 : 0; o[i + 2] = OCC_LIVE ? 17 : 0; o[i + 3] = 255; } else { o[i] = rgb[0]; o[i + 1] = rgb[1]; o[i + 2] = rgb[2]; o[i + 3] = OCC_LIVE ? 150 : 80; }
   }
   g.putImageData(out, 0, 0); return c;
 }
 function liveFocus(g, S, cur, pitch) {
   const now = performance.now(), dt = Math.min(.2, (now - (lf.lastT || now)) / 1000) || .016; lf.lastT = now;
-  if (lf.lastH != null) { const sp = Math.hypot(angDiff(cur, lf.lastH), pitch - lf.lastP) / dt; lf.still = sp < 14 ? lf.still + dt : 0; }
+  if (lf.lastH != null) { const sp = Math.hypot(angDiff(cur, lf.lastH), pitch - lf.lastP) / dt; lf.still = sp < 20 ? lf.still + dt : Math.max(0, lf.still - dt * 3); }
   lf.lastH = cur; lf.lastP = pitch;
-  if (lf.still > .5 && now - lf.t > 400) { lf.t = now; lf.cv = liveMask(VIEW); }
+  if (lf.still > .15 && now - lf.t > 180) { lf.t = now; lf.cv = liveMask(VIEW, OCC_LIVE ? [28, 78, 222] : [227, 22, 27]); }
   if (needsDets() && !lf.detBusy && lf.still > .3) {                // 主題是人／動物：辨識現在畫面裡的物件
     lf.detBusy = true; const snap = document.createElement('canvas'); snap.width = snap.height = VIEW.width; snap.getContext('2d').drawImage(VIEW, 0, 0);
     detectIn(snap, 0, 0, snap.width, snap.height).then(d => { lf.dets = d; }).catch(() => { lf.dets = []; }).finally(() => { lf.detBusy = false; });
   }
-  const want = lf.still > 1 && lf.cv ? 1 : 0;
-  lf.alpha += (want - lf.alpha) * Math.min(1, dt * (want ? 2.5 : 8));
+  const want = lf.still > .35 && lf.cv ? 1 : 0;
+  lf.alpha += (want - lf.alpha) * Math.min(1, dt * (want ? 6 : 8));
   if (lf.alpha > .02 && lf.cv) { g.save(); g.globalAlpha = lf.alpha; g.imageSmoothingEnabled = true; g.drawImage(lf.cv, 0, 0, S, S); g.restore(); }
 }
 
