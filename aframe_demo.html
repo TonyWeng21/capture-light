@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A-Frame 試玩：你的環景＋半透明紅色片</title>
+<style>
+  body { margin:0; background:#0a0a0a; color:#eee; font:15px/1.5 -apple-system,"PingFang TC",sans-serif; }
+  #ui { position:fixed; left:0; right:0; top:0; z-index:10; padding:12px 14px calc(10px); background:linear-gradient(#000d,#0000); display:flex; flex-direction:column; gap:8px; }
+  #ui h1 { margin:0; font-size:17px; color:#e3161b; }
+  #ui p { margin:0; font-size:13px; color:#ccc; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; }
+  button, label.btn { font:inherit; font-size:14px; padding:9px 14px; border-radius:999px; border:0; background:#2a2a2a; color:#fff; }
+  button.on { background:#e3161b; }
+  #hide { position:fixed; right:12px; bottom:calc(96px + env(safe-area-inset-bottom)); z-index:11; }
+  body.min #ui .more { display:none; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/aframe@1.7.1/dist/aframe-master.min.js"></script>
+</head>
+<body>
+<div id="ui">
+  <h1>A-Frame 試玩</h1>
+  <div class="more">
+    <p>轉動手機（或用手指拖曳）看四周。紅色半透明片是「放在空間裡的東西」，跟著空間固定不動，不是貼在畫面上。右下角的眼鏡按鈕可以進 VR（Cardboard）模式。</p>
+  </div>
+  <div class="row more">
+    <button id="bLast" style="display:none">用上次轉的環景</button>
+    <label class="btn">選一張全景照片<input id="fPano" type="file" accept="image/*" hidden></label>
+  </div>
+  <div class="row">
+    <button data-m="sheets" class="on">遮擋（片狀物）</button>
+    <button data-m="frame">框景（右手邊的開口）</button>
+    <button data-m="none">什麼都不放</button>
+  </div>
+  <p id="info">還沒有載入環景，先顯示空白格子。</p>
+</div>
+<button id="hide">收起說明</button>
+
+<a-scene vr-mode-ui="enabled: true" renderer="colorManagement: true" background="color: #111">
+  <a-assets><canvas id="panoTex" width="16" height="8"></canvas></a-assets>
+  <a-entity id="cam" camera look-controls="reverseMouseDrag: true" position="0 1.6 0"></a-entity>
+  <a-sky id="sky" color="#222" radius="30"></a-sky>
+  <a-entity id="grid"></a-entity>
+  <a-entity id="things"></a-entity>
+</a-scene>
+
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  const PPD = 8;                                   // 和 focus_live 一樣：全景每 1° 有 8 個像素
+  // ---- 環景貼到天空球上：只貼你轉過的角度，上下只到照片的高度 ----
+  function usePano(url, deg) {
+    const im = new Image();
+    im.onload = () => {
+      const vdeg = Math.min(170, im.height / (im.width / deg));   // 照片上下涵蓋幾度
+      const sky = $('sky');
+      const cv = $('panoTex'); cv.width = Math.min(4096, im.width); cv.height = Math.round(im.height * cv.width / im.width);
+      cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+      sky.setAttribute('material', { src: '#panoTex', color: '#fff', side: 'back', shader: 'flat' });
+      const mesh = sky.getObject3D('mesh'); if (mesh && mesh.material.map) mesh.material.map.needsUpdate = true;
+      sky.setAttribute('geometry', { primitive: 'sphere', radius: 30, phiStart: 90 - deg / 2 + 180, phiLength: deg, thetaStart: 90 - vdeg / 2, thetaLength: vdeg, segmentsWidth: 64, segmentsHeight: 32 });
+      $('grid').innerHTML = '';
+      $('info').textContent = `環景 ${deg}°，上下約 ${Math.round(vdeg)}°。`;
+    };
+    im.src = url;
+  }
+  // 沒有環景時：畫一圈格線，才看得出自己在轉
+  for (let a = 0; a < 360; a += 30) {
+    const e = document.createElement('a-entity');
+    e.setAttribute('geometry', 'primitive: plane; width: 0.05; height: 8');
+    e.setAttribute('material', 'color: #555; shader: flat; side: double');
+    const r = 10, t = a * Math.PI / 180;
+    e.setAttribute('position', `${Math.sin(t) * r} 1.6 ${-Math.cos(t) * r}`);
+    e.setAttribute('rotation', `0 ${-a} 0`);
+    $('grid').appendChild(e);
+  }
+  // ---- 半透明紅片：黑框＋紅色半透明面 ----
+  function sheet(par, { h, p = 0, w = 2, ht = 1.6, d = 4, yaw = 0, roll = 0 }) {
+    const g = document.createElement('a-entity'), t = h * Math.PI / 180, pt = p * Math.PI / 180;
+    g.setAttribute('position', `${Math.sin(t) * Math.cos(pt) * d} ${1.6 + Math.sin(pt) * d} ${-Math.cos(t) * Math.cos(pt) * d}`);
+    g.setAttribute('rotation', `${p} ${-h + yaw} ${roll}`);
+    g.innerHTML = `<a-plane width="${w}" height="${ht}" material="color:#e3161b; opacity:.38; transparent:true; side:double; shader:flat"></a-plane>`
+      + [[0, ht / 2, w, .04], [0, -ht / 2, w, .04], [-w / 2, 0, .04, ht], [w / 2, 0, .04, ht]].map(([x, y, ww, hh]) =>
+        `<a-plane position="${x} ${y} 0.001" width="${ww}" height="${hh}" material="color:#111; shader:flat; side:double"></a-plane>`).join('');
+    par.appendChild(g);
+  }
+  function setMode(m) {
+    document.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+    const par = $('things'); par.innerHTML = '';
+    if (m === 'sheets') {                           // 擋在正前方附近：一大兩小，角度錯開
+      sheet(par, { h: 0, p: 2, w: 2.2, ht: 1.8, yaw: 12 });
+      sheet(par, { h: -14, p: -6, w: 1, ht: 1.4, yaw: 35, roll: 6 });
+      sheet(par, { h: 15, p: 8, w: .9, ht: 1.1, yaw: -30, roll: -8 });
+      sheet(par, { h: 120, p: 0, w: 1.8, ht: 1.5, yaw: -10 });
+    } else if (m === 'frame') {                     // 在右手邊圍出一個開口（避開全景接縫）
+      const H = 90;
+      sheet(par, { h: H - 22, w: 1, ht: 2.6, yaw: 25 });
+      sheet(par, { h: H + 22, w: 1, ht: 2.6, yaw: -25 });
+      sheet(par, { h: H, p: 16, w: 3.4, ht: .7 });
+      sheet(par, { h: H, p: -16, w: 3.4, ht: .7 });
+    }
+  }
+  document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => setMode(b.dataset.m));
+  setMode('sheets');
+  $('fPano').onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return; const u = URL.createObjectURL(f), im = new Image();
+    im.onload = () => usePano(u, Math.min(360, Math.round(im.width / im.height * 58 / 5) * 5)); im.src = u;
+  };
+  $('hide').onclick = () => { const m = document.body.classList.toggle('min'); $('hide').textContent = m ? '顯示說明' : '收起說明'; };
+  // ---- focus_live 上次真的轉完一圈的環景（同一個網站才讀得到）----
+  try {
+    const r = indexedDB.open('cl_sim', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => {
+      try {
+        const q = r.result.transaction('kv').objectStore('kv').get('lastPano');
+        q.onsuccess = () => {
+          const last = q.result; if (!last) return;
+          $('bLast').style.display = ''; $('bLast').textContent = `用上次轉的環景（${last.date.slice(5, 16).replace('T', ' ')}）`;
+          $('bLast').onclick = () => usePano(URL.createObjectURL(last.blob), last.deg);
+          usePano(URL.createObjectURL(last.blob), last.deg);
+        };
+      } catch (e) {}
+    };
+  } catch (e) {}
+}
+</script>
+</body>
+</html>
