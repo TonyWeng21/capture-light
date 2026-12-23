@@ -43,6 +43,7 @@
   .panoWrap canvas { display:block; height:260px; width:auto; max-width:none; }
   .shutter.rec { background:#fff; position:relative; }
   .shutter.rec.on { background:var(--red); border-color:#fff; }
+  body:not(.debug) .params { display:none; }
   .params { width:min(92vw,520px); background:#151515; border-radius:6px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ddd; }
   .prow { display:flex; align-items:center; gap:8px; }
   .prow > span:first-child, .prow label { min-width:96px; display:flex; align-items:center; gap:6px; }
@@ -77,6 +78,7 @@
   <div id="scanInfo">按下按鈕，手機直拿、保持水平，<br>原地<b>慢慢往左轉</b>一圈。</div>
   <button class="shutter rec" id="bPano" aria-label="開始／停止環景"></button>
   <p class="hint" id="scanHint">轉滿一圈會自動停止；中途也可以再按一次結束。</p>
+  <div class="row" id="adminRow" style="display:none"><button id="bSetBridge">把現在對著的方向設為淡江大橋</button><span class="hint" id="adminInfo"></span></div>
 </section>
 
 <!-- ===== 2 環景結果 ===== -->
@@ -98,16 +100,21 @@
   <button class="shutter" id="bShot2" aria-label="拍攝"></button>
 </section>
 
-<!-- ===== 4 結果：全景上標出你拍的位置 ===== -->
+<!-- ===== 4 結果：你的觀看紀錄（蠟筆）＋全景 ===== -->
 <section class="scr" id="sSpace">
-  <h1>你在全景裡看了哪裡</h1>
-  <div class="sub">STEP 4 · YOUR VIEW IN THE PANORAMA</div>
+  <h1>你的觀看紀錄</h1>
+  <div class="sub">STEP 4 · A RECORD OF YOUR GAZE</div>
+  <canvas id="recordCv" width="1080" height="1200" style="width:min(92vw,520px);height:auto;border-radius:4px;background:#fff"></canvas>
+  <div class="row" id="colorBtns"></div>
+  <div class="legend" id="recordLegend"></div>
+  <div class="row"><button class="pri" id="bSave">儲存到相簿</button></div>
+  <h2 style="font-size:16px;margin:18px 0 0;color:#ddd">你在全景裡看了哪裡</h2>
   <div class="panoBox"><div class="panoWrap"><canvas id="panoFinal"></canvas></div><div class="swipeHint">← 左右滑動，看完整環景 →</div></div>
-  <div class="legend"><i></i>紅色區域＝程式聚焦　·　白框＝你拍的畫面　·　白點＝你這張照片的程式聚焦點<br>按「儲存到相簿」後，在選單裡選「儲存影像」。</div>
+  <div class="legend"><i></i>紅色區域＝程式聚焦　·　白框＝你拍的畫面　·　黑框＝你剛剛看到的片狀物</div>
   <div class="params" id="params2"></div>
-  <div class="row"><button class="pri" id="bSave">儲存到相簿</button><button id="bRescan">重新環景</button></div>
-  <div id="saveView"><p>長按下面的圖片，選「加入照片」或「儲存影像」</p><img id="saveImg" alt="全景圖"><button id="bSaveClose">完成</button></div>
+  <div class="row"><button id="bSavePano">儲存全景圖</button><button id="bRescan">重新環景</button></div>
   <div id="status4" class="hint"></div>
+  <div id="saveView"><p>長按下面的圖片，選「加入照片」或「儲存影像」</p><img id="saveImg" alt="觀看紀錄"><button id="bSaveClose">完成</button></div>
 </section>
 
 <section class="scr" id="sCam">
@@ -540,8 +547,7 @@ function finishSweep() {
       pitch: pl.length ? +(pl.reduce((a, [, v]) => a + v, 0) / pl.length).toFixed(1) : 0 });
   }
   regionMaps = null; analyze();
-  renderPano($('panoOut'), null); renderCards(); show('sRing'); showSwipeHints();
-  const w1 = $('panoOut').parentElement; w1.scrollLeft = w1.scrollWidth;          // 從起點（最右邊）開始看
+  afterScan();
 }
 // 依目前參數（用哪些線索、各自權重）重算每一區
 function curWeights() { return Object.fromEntries(CUES.map(k => [k, PARAM.use[k] ? PARAM.w[k] : 0])); }
@@ -562,10 +568,10 @@ function analyze() {
 // ===== 版本二：整張全景的連續聚焦區（紅色半透明＋紅色輪廓） =====
 const CUES = ['subject', 'color', 'light', 'line'];
 let regionMaps = null;
-function buildRegionMaps() {                   // 四種線索的圖，各自在整張全景上正規化（只算一次）
-  const used = sectors.length * SECT * PPD, x0 = PANO_W - used, w = Math.round(used / 4), h = Math.round(panoH / 4), n = w * h;
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(pano, x0, 0, used, panoH, 0, 0, w, h);
+// 任一張圖（或其中一塊）→ 四種線索圖（各自正規化）；全景與照片共用同一套
+function cueMapsFrom(src, sx, sy, sw, sh, w, h) {
+  const n = w * h, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
   const px = g.getImageData(0, 0, w, h).data;
   const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), S = new Float32Array(n), valid = new Uint8Array(n);
   const R_ = new Float32Array(n), G_ = new Float32Array(n), B_ = new Float32Array(n);
@@ -585,15 +591,23 @@ function buildRegionMaps() {                   // 四種線索的圖，各自在
   }
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; line[i] = Math.hypot(L[i + 1] - L[i - 1], L[i + w] - L[i - w]); }
   const F = { light: norm(boxBlur(light, w, h, 2)), color: norm(boxBlur(color, w, h, 2)), subject: norm(boxBlur(subject, w, h, 2)), line: norm(boxBlur(line, w, h, 3)) };
-  regionMaps = { w, h, F, valid, used };
+  return { w, h, F, valid };
 }
-function drawRegion(g) {
-  if (!regionMaps) buildRegionMaps();
-  const { w, h, F, valid, used } = regionMaps, n = w * h, W = curWeights(), ws = CUES.reduce((a, k) => a + W[k], 0) || 1;
+// 依目前參數把四種線索加權相加 → 平滑 → 正規化 0～1
+function combineSal(m) {
+  const { w, h, F, valid } = m, n = w * h, W = curWeights(), ws = CUES.reduce((a, k) => a + W[k], 0) || 1;
   let sal = new Float32Array(n);
   for (let i = 0; i < n; i++) { let v = 0; for (const k of CUES) if (W[k]) v += W[k] * F[k][i]; sal[i] = valid[i] ? v / ws : 0; }
   if (PARAM.smooth > 0) sal = boxBlur(sal, w, h, PARAM.smooth);
-  sal = norm(sal);
+  return norm(sal);
+}
+function buildRegionMaps() {                   // 全景的線索圖（只算一次）
+  const used = sectors.length * SECT * PPD, x0 = PANO_W - used;
+  regionMaps = { ...cueMapsFrom(pano, x0, 0, used, panoH, Math.round(used / 4), Math.round(panoH / 4)), used };
+}
+function drawRegion(g) {
+  if (!regionMaps) buildRegionMaps();
+  const { w, h, used } = regionMaps, n = w * h, sal = combineSal(regionMaps);
   const lo = document.createElement('canvas'); lo.width = w; lo.height = h; const lg = lo.getContext('2d'), im = lg.createImageData(w, h);
   for (let i = 0; i < n; i++) { const v = sal[i] * 255; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
   lg.putImageData(im, 0, 0);
@@ -611,12 +625,30 @@ function drawRegion(g) {
 
 // ===== 聚焦參數（兩個畫面共用一組） =====
 const PARAM = { method: 'region', use: { subject: true, color: true, light: true, line: true }, w: { ...WEIGHTS_DEFAULT }, thr: .6, smooth: 6 };
+// 聚焦訓練頁（train.html）按「套用」後，會把訓練出來的參數存在這個瀏覽器
+let TRAINED = null;
+try {
+  const t = JSON.parse(localStorage.getItem('cl_trained') || 'null');
+  if (t && t.w && CUES.some(k => t.w[k] > 0)) {
+    TRAINED = t; PARAM.w = { ...t.w }; PARAM.use = Object.fromEntries(CUES.map(k => [k, t.w[k] > 0])); PARAM.thr = t.thr; PARAM.smooth = t.smooth;
+  }
+} catch (e) {}
+// 夜間訓練（trainer/train_focus.py）發布的 weights.json：比手機上的訓練結果新就用它
+function useTrained(t) {
+  TRAINED = t; PARAM.w = { ...t.w }; PARAM.use = Object.fromEntries(CUES.map(k => [k, t.w[k] > 0])); PARAM.thr = t.thr; PARAM.smooth = t.smooth;
+  for (const id of ['params1', 'params2']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
+}
+fetch('weights.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(t => {
+  if (!t || !t.w || !CUES.some(k => t.w[k] > 0)) return;
+  if (!TRAINED || (t.date || '') > (TRAINED.date || '')) useTrained(t);
+}).catch(() => {});
 function buildParams(id) {
   const el = $(id);
   el.innerHTML = CUES.map(k => `<div class="prow"><label><input type="checkbox" data-use="${k}">${CUE_ZH[k]}</label><input type="range" min="0" max="2" step="0.1" data-w="${k}"><span class="v" data-wv="${k}"></span></div>`).join('')
     + `<div class="prow"><span>門檻</span><input type="range" min="0.3" max="0.9" step="0.05" data-p="thr"><span class="v" data-pv="thr"></span></div>`
     + `<div class="prow" data-only="region"><span>平滑度</span><input type="range" min="0" max="12" step="1" data-p="smooth"><span class="v" data-pv="smooth"></span></div>`
-    + `<p class="hint" style="text-align:left">勾選要用來聚焦的線索；權重越高影響越大。門檻越高，紅色範圍越小。</p>`;
+    + `<p class="hint" style="text-align:left">勾選要用來聚焦的線索；權重越高影響越大。門檻越高，紅色範圍越小。</p>`
+    + (TRAINED ? `<p class="hint" style="text-align:left;color:#e3161b">目前使用${TRAINED.source === 'nightly' ? '夜間訓練第 ' + TRAINED.version + ' 版' : '訓練後'}的參數（${TRAINED.n} 張照片，重疊程度 ${Math.round(TRAINED.iou * 100)}%）。<button data-reset style="font-size:12px;padding:4px 10px;margin-left:6px">回到預設</button></p>` : '');
   el.querySelectorAll('[data-method]').forEach(b => b.onclick = () => { PARAM.method = b.dataset.method; paramsChanged(); });
   el.querySelectorAll('[data-use]').forEach(c => c.onchange = () => {
     PARAM.use[c.dataset.use] = c.checked;
@@ -625,6 +657,11 @@ function buildParams(id) {
   });
   el.querySelectorAll('[data-w]').forEach(r => r.oninput = () => { PARAM.w[r.dataset.w] = +r.value; paramsChanged(); });
   el.querySelectorAll('[data-p]').forEach(r => r.oninput = () => { PARAM[r.dataset.p] = +r.value; paramsChanged(); });
+  el.querySelectorAll('[data-reset]').forEach(b => b.onclick = () => {
+    try { localStorage.removeItem('cl_trained'); } catch (e) {}
+    TRAINED = null; PARAM.w = { ...WEIGHTS_DEFAULT }; PARAM.use = { subject: true, color: true, light: true, line: true }; PARAM.thr = .6; PARAM.smooth = 6;
+    for (const id of ['params1', 'params2']) $(id).innerHTML = ''; paramsChanged();
+  });
 }
 function syncParams() {
   for (const id of ['params1', 'params2']) {
@@ -698,6 +735,14 @@ function renderPano(cv, shot) {
       }
     }
   }
+  for (const p of (typeof panels !== 'undefined' ? panels : [])) {   // 你看到的片狀物（黑框）
+    const cx = used - headingToSwept(p.heading) * PPD, cy = panoH / 2 - p.pitch * PPD;
+    if (cx < -200 || cx > used + 200) continue;
+    g.save(); g.translate(cx, cy); g.rotate(-p.roll * Math.PI / 180);
+    const w = p.w * PPD * Math.cos(p.yaw * Math.PI / 180), h = p.h * PPD;
+    g.fillStyle = 'rgba(227,22,27,.28)'; g.fillRect(-w / 2, -h / 2, w, h);
+    g.strokeStyle = '#111'; g.lineWidth = 4; g.strokeRect(-w / 2, -h / 2, w, h); g.restore();
+  }
   if (shot) {                                // 你拍的畫面（正方形，寬＝鏡頭水平視角）
     const sw = HFOV * PPD, cx = used - shot.swept * PPD, top = panoH / 2 - sw / 2, lt = Math.max(2, top);
     g.save(); g.beginPath(); g.rect(0, 0, used, panoH); g.clip();
@@ -716,56 +761,290 @@ function renderCards() {
   }).join('') + '<p class="hint">你身邊最醒目的三個方向。可以轉過去看看，再決定要拍什麼。</p>';
 }
 
+// =====================================================================
+// 實驗：環景後依「情況」在畫面上放半透明片狀物，影響你的拍攝選擇
+//   occlude＝擋住大家都看的方向（程式最醒目＋淡江大橋）
+//   frame  ＝框住被忽略、但有內容的方向
+//   none   ＝什麼都不放（對照組／前測）
+// 網址 &cond=occlude|frame|none 可以固定；不加就隨機。&debug=1 顯示分析畫面與參數
+// =====================================================================
+const QS = new URLSearchParams(location.search);
+const DEBUG = QS.get('debug') === '1', ADMIN = QS.get('admin') === '1';
+if (DEBUG) document.body.classList.add('debug');
+if (ADMIN) $('adminRow').style.display = '';
+const CONDS = ['occlude', 'frame', 'none'], COND_ZH = { occlude: '遮擋', frame: '框景', none: '無' };
+let cond = null, panels = [], targets = {}, crayonVer = null;
+const SHEET_D = 4;                                            // 片狀物離你多遠（公尺，只影響外觀）
+const VFOV_SCALE = 360 / Math.tan(HFOV / 2 * Math.PI / 180);  // 720px 正方形畫面的焦距（像素）
+
+// ---- 地標方位：淡江大橋（現場用 &admin=1 校正一次，或寫在 config.js 的 LANDMARKS.bridge） ----
+function bridgeBearing() {
+  try { const v = JSON.parse(localStorage.getItem('cl_landmarks') || '{}').bridge; if (typeof v === 'number') return v; } catch (e) {}
+  return (typeof CONFIG !== 'undefined' && CONFIG.LANDMARKS && typeof CONFIG.LANDMARKS.bridge === 'number') ? CONFIG.LANDMARKS.bridge : null;
+}
+$('bSetBridge').onclick = () => {
+  if (head == null) { $('adminInfo').textContent = '讀不到方向'; return; }
+  const v = +head.toFixed(1);
+  try { localStorage.setItem('cl_landmarks', JSON.stringify({ bridge: v })); } catch (e) {}
+  $('adminInfo').textContent = `已設定：淡江大橋在 ${v}°${headAbs ? '' : '（注意：這支手機沒有指北，只是相對角度）'}。可以把這個數字寫進 config.js 的 LANDMARKS.bridge。`;
+};
+
+// ---- 從全景找目標方向 ----
+function sweptToHeading(sw) { return (h0 - sw + 720) % 360; }
+function headingToSwept(hd) { let sw = -angDiff(hd, h0); if (sw < 0) sw += 360; return sw; }
+function findTargets() {
+  if (!regionMaps) buildRegionMaps();
+  const { w, h } = regionMaps, sal = combineSal(regionMaps), used = regionMaps.used;
+  const col = new Float32Array(w);                            // 每一欄（方向）的最高醒目度，左右平滑約 10°
+  for (let x = 0; x < w; x++) { let m = 0; for (let y = 0; y < h; y++) m = Math.max(m, sal[y * w + x]); col[x] = m; }
+  const r = Math.round(10 * PPD / 4), sm = new Float32Array(w);
+  for (let x = 0; x < w; x++) { let a = 0, n = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < w) { a += col[xx]; n++; } } sm[x] = a / n; }
+  const toDir = (x) => {                                      // 欄 → 方位角＋仰角（這一欄最醒目的高度）
+    let by = 0; for (let y = 0; y < h; y++) if (sal[y * w + x] > sal[by * w + x]) by = y;
+    const sw = (used - x * 4) / PPD; return { swept: +sw.toFixed(1), heading: +sweptToHeading(sw).toFixed(1), pitch: +((panoH / 2 - by * 4) / PPD).toFixed(1) };
+  };
+  let fx = 0; for (let x = 1; x < w; x++) if (sm[x] > sm[fx]) fx = x;
+  const focus = toDir(fx);
+  const covered = sectors.length * SECT, bb = bridgeBearing();
+  let bridge = null;
+  if (bb != null && headAbs) { const sw = headingToSwept(bb); if (sw <= covered) bridge = { swept: +sw.toFixed(1), heading: bb, pitch: 2 }; }
+  // 被忽略的方向：離最醒目方向與淡江大橋都至少 50° 的地方，挑其中最醒目的
+  const far = (x) => { const sw = (used - x * 4) / PPD; return Math.abs(angDiff(sweptToHeading(sw), focus.heading)) >= 50 && (!bridge || Math.abs(angDiff(sweptToHeading(sw), bridge.heading)) >= 50); };
+  let ox = -1; for (let x = 0; x < w; x++) if (far(x) && (ox < 0 || sm[x] > sm[ox])) ox = x;
+  return { focus, bridge, overlooked: ox >= 0 ? toDir(ox) : null };
+}
+
+// ---- 片狀物：中心方位、仰角、寬高（度）、轉角（yaw：往深處轉）、傾斜（roll） ----
+function makePanels(c, t) {
+  const P = [], rnd = (a, b) => a + Math.random() * (b - a);
+  const cluster = (d) => {                                    // 一組「遮擋」：一大片＋兩小片，角度錯開，像紙片疊在一起
+    P.push({ heading: d.heading, pitch: d.pitch + 2, w: 26, h: 24, yaw: rnd(-20, 20), roll: rnd(-6, 6) });
+    P.push({ heading: d.heading - rnd(9, 14), pitch: d.pitch + rnd(-6, 6), w: 13, h: 18, yaw: rnd(25, 45), roll: rnd(-10, 10) });
+    P.push({ heading: d.heading + rnd(9, 14), pitch: d.pitch + rnd(-6, 6), w: 12, h: 15, yaw: rnd(-45, -25), roll: rnd(-10, 10) });
+  };
+  if (c === 'occlude') {
+    cluster(t.focus);
+    if (t.bridge && Math.abs(angDiff(t.bridge.heading, t.focus.heading)) > 18) cluster(t.bridge);
+  } else if (c === 'frame' && t.overlooked) {               // 「框景」：四片圍出一個開口，中間是被忽略的方向
+    const d = t.overlooked, ow = 20, oh = 16;
+    P.push({ heading: d.heading - ow / 2 - 6, pitch: d.pitch, w: 12, h: oh + 20, yaw: 30, roll: rnd(-4, 4) });
+    P.push({ heading: d.heading + ow / 2 + 6, pitch: d.pitch, w: 12, h: oh + 20, yaw: -30, roll: rnd(-4, 4) });
+    P.push({ heading: d.heading, pitch: d.pitch + oh / 2 + 5, w: ow + 24, h: 10, yaw: 0, roll: rnd(-4, 4) });
+    P.push({ heading: d.heading, pitch: d.pitch - oh / 2 - 5, w: ow + 24, h: 10, yaw: 0, roll: rnd(-4, 4) });
+  }
+  return P.map(p => ({ ...p, heading: +((p.heading + 360) % 360).toFixed(1), pitch: +p.pitch.toFixed(1), yaw: +p.yaw.toFixed(1), roll: +p.roll.toFixed(1) }));
+}
+
+// ---- 3D 向量小工具（x 東、y 上、z 北）----
+const rad = (d) => d * Math.PI / 180;
+const dir = (hd, pt) => [Math.sin(rad(hd)) * Math.cos(rad(pt)), Math.sin(rad(pt)), Math.cos(rad(hd)) * Math.cos(rad(pt))];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+function panelCorners(p) {
+  const F = dir(p.heading, p.pitch), C = mul(F, SHEET_D);
+  let R = unit(cross([0, 1, 0], F)), U = cross(F, R);
+  R = add(mul(R, Math.cos(rad(p.yaw))), mul(F, Math.sin(rad(p.yaw))));          // 往深處轉
+  const R2 = add(mul(R, Math.cos(rad(p.roll))), mul(U, Math.sin(rad(p.roll)))), U2 = add(mul(U, Math.cos(rad(p.roll))), mul(R, -Math.sin(rad(p.roll))));
+  const hw = SHEET_D * Math.tan(rad(p.w / 2)), hh = SHEET_D * Math.tan(rad(p.h / 2));
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => add(C, add(mul(R2, a * hw), mul(U2, b * hh))));
+}
+// 把片狀物畫到相機畫面上（只用手機朝向，不需要 AR）
+function drawPanels(g, S, curHead, curPitch) {
+  const f = dir(curHead, curPitch), r = unit(cross([0, 1, 0], f)), u = cross(f, r), NEAR = .15;
+  for (const p of panels) {
+    let poly = panelCorners(p).map(P => [dot(P, r), dot(P, u), dot(P, f)]);
+    const out = [];                                           // 裁掉在身後的部分
+    for (let i = 0; i < poly.length; i++) {
+      const A = poly[i], B = poly[(i + 1) % poly.length], ina = A[2] >= NEAR, inb = B[2] >= NEAR;
+      if (ina) out.push(A);
+      if (ina !== inb) { const t = (NEAR - A[2]) / (B[2] - A[2]); out.push([A[0] + t * (B[0] - A[0]), A[1] + t * (B[1] - A[1]), NEAR]); }
+    }
+    if (out.length < 3) continue;
+    const pts = out.map(([x, y, z]) => [S / 2 + VFOV_SCALE * x / z, S / 2 - VFOV_SCALE * y / z]);
+    if (pts.every(([x]) => x < -S) || pts.every(([x]) => x > 2 * S)) continue;
+    g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+    g.fillStyle = 'rgba(227,22,27,.42)'; g.fill();
+    g.lineWidth = 4; g.lineJoin = 'round'; g.strokeStyle = '#111'; g.stroke();
+  }
+}
+
+// ----- 環景完成 → 決定情況與片狀物 -----
+function afterScan() {
+  cond = CONDS.includes(QS.get('cond')) ? QS.get('cond') : CONDS[Math.random() * 3 | 0];
+  targets = findTargets(); panels = makePanels(cond, targets);
+  if (cond === 'frame' && !panels.length) cond = 'none';     // 環景太短、找不到被忽略的方向
+  if (DEBUG) { renderPano($('panoOut'), null); renderCards(); show('sRing'); showSwipeHints(); const w1 = $('panoOut').parentElement; w1.scrollLeft = w1.scrollWidth; $('bToShoot').textContent = `去拍攝（情況：${COND_ZH[cond]}）`; }
+  else { show('sShoot'); shootLoop(); }
+}
+
 // ----- 拍攝 -----
 $('bToShoot').onclick = () => { show('sShoot'); shootLoop(); };
 function shootLoop() {
   if (!$('sShoot').classList.contains('on')) return;
   const g = $('ov3').getContext('2d'), S = 720; g.clearRect(0, 0, S, S);
-  const cur = head == null ? h0 : head, y = S - 46, span = 180;   // 下方方位條：顯示前方 ±90°
-  g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, y - 26, S, 52);
-  for (const s of sectors) {
-    const d = angDiff(s.heading, cur); if (Math.abs(d) > span / 2 + 15) continue;
-    const x = S / 2 + d / span * S;
-    g.fillStyle = `rgba(227,22,27,${.2 + .8 * s.sal})`; g.fillRect(x - 24, y - 18, 48, 36);
-    if (s.sal >= .5) { g.fillStyle = '#fff'; g.font = '20px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center'; g.fillText(CUE_ZH[s.cue], x, y - 32); }
-  }
-  g.fillStyle = '#fff'; g.fillRect(S / 2 - 2, y - 30, 4, 60);
-  const best = sectors.filter(s => Math.abs(angDiff(s.heading, cur)) > 25).sort((a, b) => b.sal - a.sal)[0];
-  $('shootHint').textContent = best && head != null ? `${angDiff(best.heading, cur) > 0 ? '往右' : '往左'}轉 ${Math.round(Math.abs(angDiff(best.heading, cur)))}° 有一個「${CUE_ZH[best.cue]}」焦點，也可以拍你自己想拍的。` : '拍下你想拍的畫面。';
+  const cur = head == null ? h0 : head, pitch = beta == null ? 0 : beta - 90;
+  drawPanels(g, S, cur, pitch);
+  if (DEBUG) {                                                // 測試用：下方方位條
+    const y = S - 46, span = 180;
+    g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, y - 26, S, 52);
+    for (const s of sectors) {
+      const d = angDiff(s.heading, cur); if (Math.abs(d) > span / 2 + 15) continue;
+      const x = S / 2 + d / span * S; g.fillStyle = `rgba(227,22,27,${.2 + .8 * s.sal})`; g.fillRect(x - 24, y - 18, 48, 36);
+    }
+    g.fillStyle = '#fff'; g.fillRect(S / 2 - 2, y - 30, 4, 60);
+    $('shootHint').textContent = `情況：${COND_ZH[cond]}　片狀物 ${panels.length} 片`;
+  } else $('shootHint').textContent = '拍下你想拍的畫面。';
   requestAnimationFrame(shootLoop);
 }
 $('bShot2').onclick = () => {
   const v = $('video3'); if (!v.videoWidth) return;
   photo = document.createElement('canvas'); photo.width = photo.height = SIDE; squareFrom(v, photo, SIDE);
-  pred = predict(photo); shotTilt = { ...tilt }; shotHead = head == null ? h0 : head; flashEl('flash3');
-  let sw = -angDiff(shotHead, h0); if (sw < 0) sw += 360;          // 你拍的方向在全景裡的位置（已轉角度）
+  pred = predict(photo, curWeights()); shotTilt = { ...tilt }; shotHead = head == null ? h0 : head; flashEl('flash3');
+  const sw = headingToSwept(shotHead);
   const shot = { swept: sw, px: pred.x, py: pred.y, heading: +shotHead.toFixed(1) }; lastShot = shot;
-  renderPano($('panoFinal'), shot); show('sSpace'); showSwipeHints(); prepareSave();
-  { const w2 = $('panoFinal').parentElement, cv = $('panoFinal'), k = cv.clientHeight / cv.height; w2.scrollLeft = (cv.width - sw * PPD) * k - w2.clientWidth / 2; }   // 捲到你拍的位置
+  crayonVer = ['focus', 'background'].includes(QS.get('crayon')) ? QS.get('crayon') : (Math.random() < .5 ? 'focus' : 'background');
+  lastPhoto = photo; buildColorBtns(); const rec = makeRecord(photo, crayonVer);
+  show('sSpace'); showSwipeHints();
+  renderPano($('panoFinal'), shot); prepareSave();
+  { const w2 = $('panoFinal').parentElement, cv = $('panoFinal'), k = cv.clientHeight / cv.height; w2.scrollLeft = (cv.width - sw * PPD) * k - w2.clientWidth / 2; }
   $('status4').textContent = sw * PPD > sectors.length * SECT * PPD ? '你拍的方向不在環景範圍內，所以全景上沒有標出來。' : '';
   const panoImg = document.createElement('canvas'), used = sectors.length * SECT * PPD, k = Math.min(1, 2048 / used);
   panoImg.width = Math.round(used * k); panoImg.height = Math.round(panoH * k);
   panoImg.getContext('2d').drawImage(pano, PANO_W - used, 0, used, panoH, 0, 0, panoImg.width, panoImg.height);
-  upload({ mode: 'space', fx: 'panorama', space: {
-    focusParams: JSON.parse(JSON.stringify(PARAM)), startHeading: +h0.toFixed(1), shotHeading: shot.heading, shotSwept: +sw.toFixed(1), headingAbsolute: headAbs, geo, hfov: HFOV,
+  const rel = (t) => t ? +angDiff(shotHead, t.heading).toFixed(1) : null;   // 你拍的方向和目標差幾度（＋＝在右邊）
+  upload({ mode: 'space', fx: 'panorama-' + cond, space: {
+    condition: cond, panels, targets, crayon: crayonVer, crayonColor,
+    shotVsFocus: rel(targets.focus), shotVsBridge: rel(targets.bridge), shotVsOverlooked: rel(targets.overlooked),
+    focusParams: JSON.parse(JSON.stringify(PARAM)), trained: TRAINED ? { n: TRAINED.n, iou: TRAINED.iou, date: TRAINED.date, version: TRAINED.version || null } : null,
+    startHeading: +h0.toFixed(1), shotHeading: shot.heading, shotSwept: +sw.toFixed(1), headingAbsolute: headAbs, geo, hfov: HFOV, bridgeBearing: bridgeBearing(),
     phoneHeight: null,                                                   // 手機離地高度：方法待定
     sectors: sectors.map(s => ({ k: s.k, rel: s.rel, heading: s.heading, pitch: s.pitch, sal: s.sal, cue: s.cue, cue01: s.cue01, box: s.box })),
-    panorama: panoImg.toDataURL('image/jpeg', .8) } });
+    panorama: panoImg.toDataURL('image/jpeg', .8), record: rec.toDataURL('image/jpeg', .85) } });
 };
-let saveFile = null;
-function prepareSave() {                       // 每次重畫完就先做好檔案；按下儲存時才能馬上叫出分享選單
-  saveFile = null;
-  $('panoFinal').toBlob((b) => { if (b) saveFile = new File([b], `capture-light-pano-${POINT}-${SESSION}.jpg`, { type: 'image/jpeg' }); }, 'image/jpeg', .92);
+
+// =====================================================================
+// 觀看紀錄：照片轉黑白，紅色蠟筆塗在「聚焦的地方」或「沒聚焦的地方」，黑色手繪外框
+// =====================================================================
+// 蠟筆顏色：r,g,b 是主色；ink 是標籤文字用色（淺色蠟筆用深一點的字）
+const CRAYON = {
+  red: { zh: '紅', rgb: [218, 24, 32], ink: '#e3161b' },
+  yellow: { zh: '黃', rgb: [246, 196, 18], ink: '#b38600' },
+  blue: { zh: '藍', rgb: [28, 78, 222], ink: '#1c4ede' },
+  green: { zh: '綠', rgb: [24, 160, 88], ink: '#138047' },
+  orange: { zh: '橘', rgb: [246, 112, 24], ink: '#d65a0c' },
+};
+let crayonColor = CRAYON[QS.get('color')] ? QS.get('color') : 'red', lastPhoto = null;
+function buildColorBtns() {
+  $('colorBtns').innerHTML = Object.entries(CRAYON).map(([k, c]) =>
+    `<button data-c="${k}" class="${k === crayonColor ? 'sel' : ''}" style="padding:8px 14px;background:rgb(${c.rgb})${k === 'yellow' ? ';color:#222' : ''}">${c.zh}</button>`).join('');
+  $('colorBtns').querySelectorAll('button').forEach(b => b.onclick = () => {
+    crayonColor = b.dataset.c; buildColorBtns(); if (lastPhoto) { makeRecord(lastPhoto, crayonVer); prepareSave(); }
+  });
 }
-$('bSave').onclick = async () => {
-  if (saveFile && navigator.canShare && navigator.canShare({ files: [saveFile] })) {
-    try { await navigator.share({ files: [saveFile], title: 'Capture Light 全景' }); return; }
-    catch (e) { if (e.name === 'AbortError') return; }       // 使用者自己取消
+function makeRecord(src, ver) {
+  const CC = CRAYON[crayonColor], [cr0, cg0, cb0] = CC.rgb;
+  const S = 1080, FOOT = 120, cv = $('recordCv'); cv.width = S; cv.height = S + FOOT;
+  const g = cv.getContext('2d');
+  // 1. 黑白底圖（稍微拉高對比）
+  const base = document.createElement('canvas'); base.width = base.height = S; const bg = base.getContext('2d', { willReadFrequently: true });
+  bg.drawImage(src, 0, 0, S, S);
+  const im = bg.getImageData(0, 0, S, S), d = im.data;
+  for (let i = 0; i < d.length; i += 4) { let v = .3 * d[i] + .59 * d[i + 1] + .11 * d[i + 2]; v = Math.max(0, Math.min(255, (v - 128) * 1.15 + 140)); d[i] = d[i + 1] = d[i + 2] = v; }
+  bg.putImageData(im, 0, 0);
+  // 2. 這張照片的聚焦區（和全景同一套線索與參數）
+  const M = 120, maps = cueMapsFrom(src, 0, 0, src.width, src.height, M, M), sal = combineSal(maps);
+  const lo = document.createElement('canvas'); lo.width = lo.height = M; const lg = lo.getContext('2d'), li = lg.createImageData(M, M);
+  for (let i = 0; i < M * M; i++) { li.data[i * 4] = li.data[i * 4 + 1] = li.data[i * 4 + 2] = sal[i] * 255; li.data[i * 4 + 3] = 255; }
+  lg.putImageData(li, 0, 0);
+  const mk = document.createElement('canvas'); mk.width = mk.height = S; const mg = mk.getContext('2d', { willReadFrequently: true });
+  mg.imageSmoothingEnabled = true; mg.drawImage(lo, 0, 0, S, S);
+  const md = mg.getImageData(0, 0, S, S), mdd = md.data, inside = new Uint8Array(S * S);
+  let T = PARAM.thr * 255, cnt = 0;
+  for (let pass = 0; pass < 3; pass++) {                      // 聚焦區太小（少於 4%）就降低門檻
+    cnt = 0; for (let i = 0; i < S * S; i++) { inside[i] = mdd[i * 4] >= T ? 1 : 0; cnt += inside[i]; }
+    if (cnt > S * S * .04) break; T *= .85;
   }
-  const url = $('panoFinal').toDataURL('image/jpeg', .92);
-  if (/iPhone|iPad|Android/i.test(navigator.userAgent)) { $('saveImg').src = url; $('saveView').classList.add('on'); }   // 手機：長按存圖
-  else { const a = document.createElement('a'); a.href = url; a.download = `capture-light-pano-${POINT}-${SESSION}.jpg`; a.click(); }   // 電腦：直接下載
-};
+  const paintIn = ver === 'focus';
+  for (let i = 0; i < S * S; i++) { const on = paintIn ? inside[i] : !inside[i]; mdd[i * 4] = mdd[i * 4 + 1] = mdd[i * 4 + 2] = 0; mdd[i * 4 + 3] = on ? 255 : 0; }
+  mg.putImageData(md, 0, 0);
+  // 3. 蠟筆層：兩層斜線筆觸＋紙紋顆粒，再只留在要塗的區域
+  const cr = document.createElement('canvas'); cr.width = cr.height = S; const cg = cr.getContext('2d');
+  const hatch = (ang, gap, alpha, wmin, wmax) => {
+    cg.save(); cg.translate(S / 2, S / 2); cg.rotate(ang);
+    for (let y = -S; y < S; y += gap * (.8 + Math.random() * .5)) {
+      cg.beginPath(); let x = -S; cg.moveTo(x, y + (Math.random() - .5) * 6);
+      while (x < S) { x += 14 + Math.random() * 14; cg.lineTo(x, y + (Math.random() - .5) * 7); }
+      cg.lineWidth = wmin + Math.random() * (wmax - wmin); cg.lineCap = 'round'; cg.lineJoin = 'round';
+      const j = () => (Math.random() - .5) * 26;            // 每一筆顏色稍微不同，像蠟筆
+      cg.strokeStyle = `rgba(${Math.max(0, Math.min(255, cr0 + j())) | 0},${Math.max(0, Math.min(255, cg0 + j())) | 0},${Math.max(0, Math.min(255, cb0 + j())) | 0},${alpha * (.7 + Math.random() * .3)})`; cg.stroke();
+    }
+    cg.restore();
+  };
+  const a0 = -(.45 + Math.random() * .35);
+  hatch(a0, 11, .62, 9, 16); hatch(a0 + 1.15 + Math.random() * .3, 16, .4, 7, 12);
+  cg.globalCompositeOperation = 'destination-out';            // 蠟筆的顆粒：隨機挖掉小點
+  for (let k = 0; k < 26000; k++) { cg.fillStyle = `rgba(0,0,0,${.25 + Math.random() * .6})`; const r = .6 + Math.random() * 1.8; cg.fillRect(Math.random() * S, Math.random() * S, r, r); }
+  cg.globalCompositeOperation = 'destination-in'; cg.drawImage(mk, 0, 0);
+  cg.globalCompositeOperation = 'source-over';
+  // 4. 黑色手繪外框（聚焦區的邊界）
+  const edge = document.createElement('canvas'); edge.width = edge.height = S; const eg = edge.getContext('2d'), ed = eg.createImageData(S, S);
+  const In = (x, y) => x >= 0 && y >= 0 && x < S && y < S && inside[y * S + x];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    if (!inside[y * S + x]) continue;
+    if (!In(x - 3, y) || !In(x + 3, y) || !In(x, y - 3) || !In(x, y + 3)) { const i = (y * S + x) * 4; ed.data[i] = ed.data[i + 1] = ed.data[i + 2] = 17; ed.data[i + 3] = 255; }
+  }
+  eg.putImageData(ed, 0, 0);
+  // 5. 組合：白底 → 黑白照片 → 蠟筆（色彩加深）→ 外框（抖兩次，像手畫）→ 小圈圈塗鴉
+  g.fillStyle = '#fff'; g.fillRect(0, 0, S, S + FOOT);
+  g.drawImage(base, 0, 0);
+  if (crayonColor === 'yellow') { g.globalAlpha = .75; g.drawImage(cr, 0, 0); g.globalAlpha = 1; }   // 黃色疊乘會變髒，改成直接塗
+  else { g.globalCompositeOperation = 'multiply'; g.drawImage(cr, 0, 0); g.globalCompositeOperation = 'source-over'; }
+  g.globalAlpha = .9; g.drawImage(edge, -1.5, 1); g.globalAlpha = .55; g.drawImage(edge, 2, -1.5); g.globalAlpha = 1;
+  let cx = 0, cy = 0, cn = 0;                                 // 在聚焦區的中心畫一圈紅色塗鴉
+  for (let y = 0; y < S; y += 6) for (let x = 0; x < S; x += 6) if (inside[y * S + x]) { cx += x; cy += y; cn++; }
+  if (cn && ver === 'focus') {
+    cx /= cn; cy /= cn; const R = Math.min(140, Math.sqrt(cn * 36 / Math.PI) * .45);
+    g.beginPath();
+    for (let t = 0; t < Math.PI * 2 * 2.6; t += .12) { const rr = R * (.75 + .25 * Math.sin(t * 1.7)) + (Math.random() - .5) * 8; g.lineTo(cx + Math.cos(t) * rr, cy + Math.sin(t) * rr * .8); }
+    g.lineWidth = 6; g.lineCap = 'round'; g.strokeStyle = `rgba(${cr0 * .9 | 0},${cg0 * .9 | 0},${cb0 * .9 | 0},.9)`; g.stroke();
+  }
+  // 6. 下方文字
+  const now = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const topCue = pred.top;
+  g.fillStyle = '#111'; g.fillRect(0, S, S, 6);
+  g.font = 'bold 34px -apple-system,"PingFang TC",sans-serif'; g.textBaseline = 'middle';
+  g.fillText('CAPTURE LIGHT', 36, S + 46);
+  g.font = '26px -apple-system,"PingFang TC",sans-serif'; g.fillStyle = '#333';
+  g.fillText(`滬尾漁港　${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}　第一眼・${CUE_ZH[topCue]}`, 36, S + 88);
+  g.textAlign = 'right'; g.fillStyle = CC.ink; g.font = 'bold 30px -apple-system,"PingFang TC",sans-serif';
+  g.fillText(ver === 'focus' ? '塗在你看的地方' : '塗在你沒看的地方', S - 36, S + 46); g.textAlign = 'left';
+  $('recordLegend').innerHTML = ver === 'focus'
+    ? `${CC.zh}色蠟筆塗在程式判斷你<b>第一眼會看的地方</b>，黑線是它的邊界。下面可以換顏色。`
+    : `${CC.zh}色蠟筆塗在你<b>沒有看的地方</b>，留白的才是你第一眼看的地方。下面可以換顏色。`;
+  return cv;
+}
+
+// ----- 儲存（iPhone：分享選單 →「儲存影像」）-----
+let saveFiles = {};
+function prepareSave() {                       // 先把檔案做好；按下時才能馬上叫出分享選單
+  saveFiles = {};
+  $('recordCv').toBlob((b) => { if (b) saveFiles.record = new File([b], `capture-light-record-${POINT}-${SESSION}.jpg`, { type: 'image/jpeg' }); }, 'image/jpeg', .92);
+  $('panoFinal').toBlob((b) => { if (b) saveFiles.pano = new File([b], `capture-light-pano-${POINT}-${SESSION}.jpg`, { type: 'image/jpeg' }); }, 'image/jpeg', .92);
+}
+async function saveCanvas(key, cv) {
+  const f = saveFiles[key];
+  if (f && navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f], title: 'Capture Light' }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = cv.toDataURL('image/jpeg', .92);
+  if (/iPhone|iPad|Android/i.test(navigator.userAgent)) { $('saveImg').src = url; $('saveView').classList.add('on'); }
+  else { const a = document.createElement('a'); a.href = url; a.download = `capture-light-${key}-${POINT}-${SESSION}.jpg`; a.click(); }
+}
+$('bSave').onclick = () => saveCanvas('record', $('recordCv'));
+$('bSavePano').onclick = () => saveCanvas('pano', $('panoFinal'));
 $('bSaveClose').onclick = () => $('saveView').classList.remove('on');
 // 左右滑動提示：手指一碰到全景就消失，每次進入畫面再出現
 document.querySelectorAll('.panoBox').forEach(box => {
@@ -774,7 +1053,7 @@ document.querySelectorAll('.panoBox').forEach(box => {
 });
 function showSwipeHints() { document.querySelectorAll('.swipeHint').forEach(h => h.classList.remove('off')); }
 $('bRescan').onclick = () => { resetPano(); show('sScan'); previewLoop(); };
-if (new URLSearchParams(location.search).get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
+if (QS.get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
 </script>
 </body>
 </html>
