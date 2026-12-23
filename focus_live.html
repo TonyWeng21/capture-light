@@ -67,6 +67,7 @@
   <p>拍下一個你想拍的畫面。</p>
   <button class="pri" id="bStart">開始拍攝</button>
   <button id="bSpace">環景・生成空間</button>
+  <button id="bSim" style="display:none">模擬測試（不用轉一圈）</button>
   <p class="hint">照片與選擇只用於研究分析，不會公開。</p>
   <div id="status"></div>
 </section>
@@ -80,6 +81,21 @@
   <div id="scanInfo">按下按鈕，手機直拿、保持水平，<br>原地<b>慢慢往左轉</b>一圈。</div>
   <p class="hint" id="scanHint">轉滿一圈會自動停止；中途也可以再按一次結束。</p>
   <div class="row" id="adminRow" style="display:none"><button id="bSetBridge">把現在對著的方向設為淡江大橋</button><span class="hint" id="adminInfo"></span></div>
+</section>
+
+<!-- ===== 模擬：用之前的全景，不用每次轉一圈 ===== -->
+<section class="scr" id="sSim">
+  <h1>模擬測試</h1>
+  <div class="sub">SIMULATION — NO NEED TO TURN AROUND</div>
+  <p>用一張之前的全景當作「你周圍的環境」。拍攝畫面會從全景裡切出來，片狀物和引導照常出現。<b>模擬的資料不會上傳。</b></p>
+  <div class="row">
+    <button id="bSimLast" style="display:none">用上次轉的環景</button>
+    <label class="file" style="font:inherit;font-size:15px;border-radius:999px;padding:11px 20px;background:#2a2a2a;cursor:pointer">從相簿選全景照片<input type="file" id="fSimPano" accept="image/*" style="display:none"></label>
+  </div>
+  <div class="panoWrap" style="height:auto"><canvas id="simPrev" width="900" height="160" style="height:120px"></canvas></div>
+  <div class="prow" style="width:min(92vw,520px)"><span>涵蓋角度</span><input type="range" id="simDeg" min="60" max="360" step="5" value="360"><span class="v" id="simDegV">360°</span></div>
+  <p class="hint">iPhone 內建的全景通常是 180～240°。比例看起來被拉長或壓扁時，調整這個角度。</p>
+  <button class="pri" id="bSimGo" disabled>開始模擬</button>
 </section>
 
 <!-- ===== 2 環景結果 ===== -->
@@ -419,7 +435,7 @@ async function upload(extra) {
 // 環景・全景（像 iPhone 全景：由右往左轉一圈 → 全景圖 → 四線索分析 → 拍攝 → 在全景上標出你看的位置）
 // 網址加 &mode=space 會直接進入這個流程
 // =====================================================================
-const HFOV = 50;              // 手機直拿時，主鏡頭的水平視角（度）；全景比例不對時改這個
+const HFOV = 53;              // 手機直拿時，主鏡頭（1x，約等效 26mm）裁成正方形後的水平視角（度）；全景比例不對時改這個
 const PPD = 8;                // 全景圖每 1 度幾個像素 → 360° = 2880 px
 const PANO_W = 360 * PPD, SECT = 30, LEVEL_TOL = 8, FAST_DPS = 35;   // 每 30° 一區分析；仰俯在 ±8° 內算水平；每秒轉超過 35° 算太快
 let speed = 0, panoT = 0, lastBuzz = 0;
@@ -456,6 +472,7 @@ function flashEl(id) { const f = $(id); f.style.transition = 'none'; f.style.opa
 
 // ----- 進入流程：直接到環景 -----
 $('bSpace').onclick = async () => {
+  SIM = false; $('video3').style.visibility = '';
   try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
   startOrientation();
   if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => { geo = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; }, () => {}, { enableHighAccuracy: true, timeout: 10000 });
@@ -548,6 +565,7 @@ function finishSweep() {
       pitch: pl.length ? +(pl.reduce((a, [, v]) => a + v, 0) / pl.length).toFixed(1) : 0 });
   }
   regionMaps = null; analyze();
+  if (!SIM) saveLastPano();
   afterScan();
 }
 // 依目前參數（用哪些線索、各自權重）重算每一區
@@ -973,7 +991,8 @@ $('bToShoot').onclick = () => { show('sShoot'); shootLoop(); };
 function shootLoop() {
   if (!$('sShoot').classList.contains('on')) return;
   const g = $('ov3').getContext('2d'), S = 720; g.clearRect(0, 0, S, S);
-  const cur = head == null ? h0 : head, pitch = beta == null ? 0 : beta - 90;
+  let cur = head == null ? h0 : head, pitch = beta == null ? 0 : beta - 90;
+  if (SIM) { simUpdate(); cur = simView.h; pitch = simView.p; drawPanoWindow(g, cur, pitch, S); }
   drawPanels(g, S, cur, pitch);
   if (DEBUG) {                                                // 測試用：下方方位條
     const y = S - 46, span = 180;
@@ -988,9 +1007,10 @@ function shootLoop() {
   requestAnimationFrame(shootLoop);
 }
 $('bShot2').onclick = async () => {
-  const v = $('video3'); if (!v.videoWidth) return;
-  photo = document.createElement('canvas'); photo.width = photo.height = SIDE; squareFrom(v, photo, SIDE);
-  pred = predict(photo, curWeights()); shotTilt = { ...tilt }; shotHead = head == null ? h0 : head; flashEl('flash3');
+  const v = $('video3'); if (!SIM && !v.videoWidth) return;
+  photo = document.createElement('canvas'); photo.width = photo.height = SIDE;
+  if (SIM) drawPanoWindow(photo.getContext('2d'), simView.h, simView.p, SIDE); else squareFrom(v, photo, SIDE);
+  pred = predict(photo, curWeights()); shotTilt = { ...tilt }; shotHead = SIM ? simView.h : (head == null ? h0 : head); flashEl('flash3');
   const sw = headingToSwept(shotHead);
   const shot = { swept: sw, px: pred.x, py: pred.y, heading: +shotHead.toFixed(1) }; lastShot = shot;
   crayonVer = ['focus', 'background'].includes(QS.get('crayon')) ? QS.get('crayon') : (Math.random() < .5 ? 'focus' : 'background');
@@ -1004,6 +1024,7 @@ $('bShot2').onclick = async () => {
   panoImg.width = Math.round(used * k); panoImg.height = Math.round(panoH * k);
   panoImg.getContext('2d').drawImage(pano, PANO_W - used, 0, used, panoH, 0, 0, panoImg.width, panoImg.height);
   const rel = (t) => t ? +angDiff(shotHead, t.heading).toFixed(1) : null;   // 你拍的方向和目標差幾度（＋＝在右邊）
+  if (SIM) { $('status4').textContent = '模擬模式：這次沒有上傳。'; return; }
   upload({ mode: 'space', fx: 'panorama-' + cond, space: {
     condition: cond, panels, targets, crayon: crayonVer, crayonColor,
     shotVsFocus: rel(targets.focus), shotVsBridge: rel(targets.bridge), shotVsOverlooked: rel(targets.overlooked),
@@ -1151,7 +1172,78 @@ document.querySelectorAll('.panoBox').forEach(box => {
   box.addEventListener('touchstart', hide, { passive: true }); box.addEventListener('pointerdown', hide); box.addEventListener('wheel', hide, { passive: true });
 });
 function showSwipeHints() { document.querySelectorAll('.swipeHint').forEach(h => h.classList.remove('off')); }
-$('bRescan').onclick = () => { resetPano(); show('sScan'); previewLoop(); };
+$('bRescan').onclick = () => { if (SIM) { show('sSim'); return; } resetPano(); show('sScan'); previewLoop(); };
+// =====================================================================
+// 模擬模式：拿之前的全景當環境，拍攝畫面從全景裡切出來（手機轉動或手指拖曳來看四周）
+// =====================================================================
+let SIM = false, simImg = null, simView = { h: 0, p: 0 }, simBase = null, simDrag = null;
+if (DEBUG || QS.get('sim') === '1') $('bSim').style.display = '';
+function idb() { return new Promise((ok, no) => { const r = indexedDB.open('cl_sim', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
+async function idbGet(k) { const d = await idb(); return new Promise(ok => { const r = d.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); }
+async function idbSet(k, v) { const d = await idb(); d.transaction('kv', 'readwrite').objectStore('kv').put(v, k); }
+function saveLastPano() {                      // 每次真的轉完一圈，存一份原始全景給模擬用
+  try {
+    const used = sectors.length * SECT * PPD, c = document.createElement('canvas'); c.width = used; c.height = panoH;
+    c.getContext('2d').drawImage(pano, PANO_W - used, 0, used, panoH, 0, 0, used, panoH);
+    c.toBlob(b => b && idbSet('lastPano', { blob: b, deg: sectors.length * SECT, date: new Date().toISOString() }).catch(() => {}), 'image/jpeg', .9);
+  } catch (e) {}
+}
+$('bSim').onclick = async () => {
+  try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  startOrientation(); show('sSim');
+  try { const last = await idbGet('lastPano'); if (last) { $('bSimLast').style.display = ''; $('bSimLast').textContent = `用上次轉的環景（${last.date.slice(5, 16).replace('T', ' ')}，${last.deg}°）`; $('bSimLast').onclick = () => loadSim(URL.createObjectURL(last.blob), last.deg); } } catch (e) {}
+};
+$('fSimPano').onchange = (e) => { const f = e.target.files[0]; if (!f) return; const u = URL.createObjectURL(f); const im = new Image(); im.onload = () => loadSim(u, Math.min(360, Math.round(im.width / im.height * 66 / 5) * 5)); im.src = u; };
+function loadSim(url, deg) {
+  const im = new Image(); im.onload = () => { simImg = im; $('simDeg').value = Math.max(60, Math.min(360, deg)); simDegChanged(); $('bSimGo').disabled = false; }; im.src = url;
+}
+function simDegChanged() {
+  $('simDegV').textContent = $('simDeg').value + '°'; if (!simImg) return;
+  const cv = $('simPrev'), g = cv.getContext('2d'); cv.width = 900; cv.height = Math.round(900 * simImg.height / simImg.width);
+  g.drawImage(simImg, 0, 0, cv.width, cv.height);
+}
+$('simDeg').oninput = simDegChanged;
+$('bSimGo').onclick = () => {
+  const deg = +$('simDeg').value, used = Math.round(deg * PPD);
+  panoH = Math.round(simImg.height * used / simImg.width);
+  pano = document.createElement('canvas'); pano.width = PANO_W; pano.height = panoH;
+  const g = pano.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, PANO_W, panoH); g.drawImage(simImg, PANO_W - used, 0, used, panoH);
+  SIM = true; h0 = 0; headAbs = false; pitchLog = []; painted = deg; swept = deg; sweeping = true;
+  simView = { h: (360 - HFOV) % 360, p: 0 }; simBase = null;      // 從起點附近開始看
+  $('video3').style.visibility = 'hidden';
+  finishSweep();
+};
+function simCover() { return sectors.length * SECT; }
+function simClamp() {
+  let s = -angDiff(simView.h, h0); if (s < 0) s += 360;      // 已轉角度 0～360
+  const cov = simCover();
+  if (cov < 359) { s = Math.max(HFOV / 2, Math.min(cov - HFOV / 2, s > cov + (360 - cov) / 2 ? 0 : s)); simView.h = (h0 - s + 720) % 360; }
+  const pmax = Math.max(0, panoH / 2 / PPD - HFOV / 2); simView.p = Math.max(-pmax, Math.min(pmax, simView.p));
+}
+function simUpdate() {                         // 手機轉動 → 在全景裡轉動；沒有感測器就只用拖曳
+  if (head != null && beta != null) {
+    if (!simBase) simBase = { head, beta, h: simView.h, p: simView.p };
+    simView.h = (simBase.h + angDiff(head, simBase.head) + 360) % 360; simView.p = simBase.p + (beta - simBase.beta);
+  }
+  simClamp();
+}
+function drawPanoWindow(g, hd, pt, S) {        // 從全景切出你現在看到的正方形畫面
+  let s = -angDiff(hd, h0); if (s < 0) s += 360;
+  const side = HFOV * PPD, cx = PANO_W - s * PPD, cy = panoH / 2 - pt * PPD, used = simCover() * PPD;
+  g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  for (const off of [-used, 0, used]) g.drawImage(pano, cx - side / 2 + off, cy - side / 2, side, side, 0, 0, S, S);
+}
+(() => {                                       // 拖曳：手指往右拖＝往左看
+  const cv = $('ov3'), k = () => HFOV / cv.getBoundingClientRect().width;
+  cv.addEventListener('pointerdown', (e) => { if (!SIM) return; simDrag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => {
+    if (!SIM || !simDrag) return;
+    const dx = (e.clientX - simDrag.x) * k(), dy = (e.clientY - simDrag.y) * k(); simDrag = { x: e.clientX, y: e.clientY };
+    const t = simBase || simView; t.h = (t.h - dx + 360) % 360; t.p = t.p + dy; if (!simBase) simClamp();
+  });
+  cv.addEventListener('pointerup', () => { simDrag = null; });
+})();
+
 if (QS.get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
 </script>
 </body>
