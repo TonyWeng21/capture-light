@@ -82,6 +82,7 @@
   <p>拍下一個你想拍的畫面。</p>
   <button class="pri" id="bStart">開始拍攝</button>
   <button id="bSpace">環景・生成空間</button>
+  <label class="hint" style="display:flex;align-items:center;gap:8px">你的身高 <input id="inHeight" type="number" inputmode="numeric" min="100" max="220" step="1" style="width:80px;font-size:16px;padding:6px 8px;border-radius:6px;border:0" placeholder="165"> 公分（用來估手機離地多高）</label>
   <button id="bSim" style="display:none">模擬測試（不用轉一圈）</button>
   <p class="hint">照片與選擇只用於研究分析，不會公開。</p>
   <div id="status"></div>
@@ -177,7 +178,11 @@
   <div id="vrBox" style="width:100%;height:62svh;position:relative;background:#111"></div>
   <p class="hint" id="vrHint" style="text-align:center">轉動手機或用手指拖曳看四周。右下角按鈕可以進 VR。</p>
   <div class="chips"><div class="row" id="vrToggles"></div></div>
-  <div class="row"><button id="vrBack">回到我拍的方向</button><button id="vrToRec">返回紀錄</button></div>
+  <div class="row"><button id="vrFwd">往前走</button><button id="vrBwd">往後退</button><button id="vrBack">回到原點</button><button id="vrToRec">返回紀錄</button></div>
+  <h2 style="font-size:16px;margin:14px 0 0;color:#ddd">平面圖（從正上方看）</h2>
+  <canvas id="planCv" width="720" height="720" style="width:min(92vw,520px);height:auto;border-radius:4px;background:#f4f1ea"></canvas>
+  <div class="legend">黑線＝每個方向最近的東西（估計）・紅色扇形＝你拍的方向・藍色弧＝遮擋片・紅點＝程式判斷的醒目方向。距離是 AI 估的，大概的比例，不是精準測量。</div>
+  <div class="row"><button id="bSavePlan">儲存平面圖</button></div>
 </section>
 
 <section class="scr" id="sCam">
@@ -487,6 +492,10 @@ const PANO_W = 360 * PPD, SECT = 30, LEVEL_TOL = 8, FAST_DPS = 35;   // 每 30°
 let speed = 0, panoT = 0, lastBuzz = 0;
 // 三圈環景：0＝水平、1＝往上仰約 45°、2＝往下俯約 45°。上下兩圈貼到整顆球的圖（sphere，每度 8 px）
 const ROWP = [0, 45, -45], ROW_ZH = ['水平', '往上仰', '往下俯'], SPPD = 8, SW = 360 * SPPD, SH = 180 * SPPD;
+function bodyCm() { const v = +$('inHeight').value; return v >= 100 && v <= 220 ? v : 165; }
+function phoneH() { return +(bodyCm() * .9 / 100).toFixed(2); }          // 手機離地高度（公尺）
+try { const v = localStorage.getItem('cl_height'); if (v) $('inHeight').value = v; } catch (e) {}
+$('inHeight').addEventListener('change', () => { try { localStorage.setItem('cl_height', $('inHeight').value); } catch (e) {} });
 let row = 0, sphere = null, rowCov = new Uint8Array(360), rowLastS = null, simSphere = null;
 const angDiff = (a, b) => ((a - b + 540) % 360) - 180;          // a 相對 b，-180～180，正＝在右邊
 let head = null, headAbs = false, beta = null, geo = null;
@@ -707,7 +716,7 @@ function finishSweep() {
     sectors.push({ k, x0, tile, rel: -mid, heading: +((h0 - mid + 360) % 360).toFixed(1), stats: frameStats(tile),
       pitch: pl.length ? +(pl.reduce((a, [, v]) => a + v, 0) / pl.length).toFixed(1) : 0 });
   }
-  regionMaps = null; analyze();
+  regionMaps = null; analyze(); depthGrid = null;
   if (SIM) completeScan(); else startRow(1);
 }
 // 依目前參數（用哪些線索、各自權重）重算每一區
@@ -1309,6 +1318,104 @@ function drawObscura(g, S, cur, pitch, srcCanvas) {
   }
 }
 
+// ----- 深度（第一次進空間才下載模型，約 27 MB）-----
+const TF_SRC = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2', DEPTH_MODEL = 'onnx-community/depth-anything-v2-small';
+let depthPipe = null, depthGrid = null;                       // depthGrid：每 1° 一格的水平距離（公尺）
+async function getDepthPipe(msg) {
+  if (!depthPipe) depthPipe = (async () => {
+    const { pipeline } = await import(TF_SRC);
+    return pipeline('depth-estimation', DEPTH_MODEL, { dtype: 'q8', progress_callback: (e) => { if (e.status === 'progress' && e.total) msg(`下載深度模型 ${Math.round(e.loaded / 1e6)} / ${Math.round(e.total / 1e6)} MB`); } });
+  })().catch(e => { depthPipe = null; throw e; });
+  return depthPipe;
+}
+// 回傳 { deg, vdeg, eTop, H:[az][e] 水平距離 }；az 0..deg-1 ＝ 已轉角度 swept，e 由上到下
+async function buildDepth(msg) {
+  const pipe = await getDepthPipe(msg), deg = sectors.length * SECT, vdeg = Math.floor(panoH / PPD), eTop = vdeg / 2, h = phoneH();
+  const NA = deg, NE = vdeg, acc = new Float32Array(NA * NE), wsum = new Float32Array(NA * NE);
+  const TW = 60, step = 45, n = Math.max(1, Math.ceil((deg - TW) / step) + 1), fits = [];
+  const tile = document.createElement('canvas');
+  for (let t = 0; t < n; t++) {
+    const s0 = Math.min(Math.max(0, deg - TW), t * step), s1 = Math.min(deg, s0 + TW);   // 這一塊涵蓋 swept s0～s1
+    msg(`估算遠近 ${t + 1} / ${n}`);
+    const sx = PANO_W - s1 * PPD, sw = (s1 - s0) * PPD; tile.width = Math.round(sw / 2); tile.height = Math.round(panoH / 2);
+    tile.getContext('2d').drawImage(pano, sx, 0, sw, panoH, 0, 0, tile.width, tile.height);
+    const out = await pipe(tile.toDataURL('image/jpeg', .9)), D = out.predicted_depth, [dh, dw] = D.dims, dd = D.data;
+    const at = (sw_, e) => { const x = Math.round((s1 - sw_) / (s1 - s0) * (dw - 1)), y = Math.round((eTop - e) / vdeg * (dh - 1)); return dd[Math.max(0, Math.min(dh - 1, y)) * dw + Math.max(0, Math.min(dw - 1, x))]; };
+    // 地面：畫面最下面那幾度、仰角 < -12° 的點；地面上一點離你 r = h / sin(-e) → 1/r 和模型輸出成直線關係
+    const P = [];
+    for (let a = Math.ceil(s0); a < s1; a++) for (let e = -eTop + 1; e < Math.min(-12, -eTop + 12); e++) P.push([at(a, e), Math.sin(rad(-e)) / h]);
+    let fit = null;
+    for (let it = 0; it < 3 && P.length > 10; it++) {
+      const sx_ = P.reduce((q, [x]) => q + x, 0), sy_ = P.reduce((q, [, y]) => q + y, 0), sxx = P.reduce((q, [x]) => q + x * x, 0), sxy = P.reduce((q, [x, y]) => q + x * y, 0), m = P.length;
+      const a = (m * sxy - sx_ * sy_) / ((m * sxx - sx_ * sx_) || 1e-9), b = (sy_ - a * sx_) / m; fit = { a, b };
+      const res = P.map(([x, y]) => Math.abs(a * x + b - y)), med = res.slice().sort((u, v) => u - v)[res.length >> 1];
+      const keep = P.filter((_, i) => res[i] <= 2 * med + 1e-6); if (keep.length === P.length) break; P.length = 0; P.push(...keep);
+    }
+    fits.push({ s0, s1, at, fit: fit && fit.a > 0 ? fit : null, dims: [dh, dw] });
+  }
+  const good = fits.filter(f => f.fit); if (!good.length) throw new Error('看不到地面，估不出距離');
+  const med = (k) => good.map(f => f.fit[k]).sort((u, v) => u - v)[good.length >> 1];
+  for (const f of fits) {
+    const F = f.fit || { a: med('a'), b: med('b') }, mid = (f.s0 + f.s1) / 2, half = (f.s1 - f.s0) / 2;
+    for (let a = Math.ceil(f.s0); a < f.s1 && a < NA; a++) {
+      const w = 1.05 - Math.abs(a - mid) / half;               // 塊的中間比較可信
+      for (let k = 0; k < NE; k++) {
+        const e = eTop - k - .5, inv = F.a * f.at(a, e) + F.b, r = inv > 1 / 60 ? 1 / inv : 60;
+        acc[a * NE + k] += w * Math.max(.4, r) * Math.cos(rad(e)); wsum[a * NE + k] += w;
+      }
+    }
+  }
+  const H = new Float32Array(NA * NE); for (let i = 0; i < H.length; i++) H[i] = wsum[i] ? acc[i] / wsum[i] : 20;
+  return { deg, vdeg, eTop, NA, NE, H, h };
+}
+function depthH(a, e) {                                        // 任一方向（a：空間角度，往右為正；e：仰角）的水平距離
+  const G = depthGrid; let sw = (-a % 360 + 360) % 360; if (sw > G.deg - 1) sw = sw - G.deg + 1 > (360 - G.deg) / 2 ? 0 : G.deg - 1;
+  const k = Math.max(0, Math.min(G.NE - 1, Math.round(G.eTop - e - .5)));
+  return G.H[Math.round(sw) * G.NE + k];
+}
+function rayR(a, e, inner) {                                   // 沿這個方向多遠會碰到東西：帶內用深度；帶外假設牆是直的、地面是平的
+  const G = depthGrid, top = G.eTop - .5, bot = -G.eTop + .5, ce = Math.cos(rad(e));
+  if (e <= top && e >= bot) return Math.min(60, depthH(a, e) / Math.max(.05, ce));
+  const D = depthH(a, e > top ? top : bot), wall = D / Math.max(.05, ce);
+  return e > top ? Math.min(60, wall) : Math.min(60, wall, G.h / Math.max(.02, Math.sin(rad(-e))));
+}
+function depthMesh(canvas, a0, a1, e0, e1, uvOf, scale) {     // 一張貼圖的網格，每個頂點推到它真實的距離
+  const T = AFRAME.THREE, NX = Math.max(2, Math.round((a1 - a0) / 2)), NY = Math.max(2, Math.round((e1 - e0) / 2));
+  const pos = [], uv = [], idx = [];
+  for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
+    const a = a0 + (a1 - a0) * i / NX, e = e1 - (e1 - e0) * j / NY, r = rayR(a, e) * scale, t = rad(a), q = rad(e);
+    pos.push(Math.sin(t) * Math.cos(q) * r, Math.sin(q) * r, -Math.cos(t) * Math.cos(q) * r); const [u, v] = uvOf(a, e); uv.push(u, v);
+  }
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const p = j * (NX + 1) + i; idx.push(p, p + NX + 1, p + 1, p + 1, p + NX + 1, p + NX + 2); }
+  const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
+  const tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace;
+  return new T.Mesh(geo, new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide, transparent: true }));
+}
+// ---- 平面圖（正交，從正上方看）：你站的位置、四周多遠、你拍的方向、藍色遮擋、紅色聚焦 ----
+function drawPlan() {
+  const cv = $('planCv'), S = 720, g = cv.getContext('2d'), G = depthGrid; cv.width = cv.height = S;
+  g.fillStyle = '#f4f1ea'; g.fillRect(0, 0, S, S);
+  const near = []; for (let a = 0; a < G.deg; a++) { let m = 1e9; for (let k = 0; k < G.NE; k++) { const e = G.eTop - k - .5; if (Math.abs(e) < 14) m = Math.min(m, G.H[a * G.NE + k]); } near.push(m); }
+  const R = Math.min(30, Math.max(6, near.slice().sort((u, v) => u - v)[Math.floor(near.length * .85)] * 1.15)), k = (S / 2 - 40) / R, C = S / 2;
+  const P = (aSpace, d) => [C + Math.sin(rad(aSpace)) * d * k, C - Math.cos(rad(aSpace)) * d * k];   // 上＝開始環景的方向
+  g.strokeStyle = '#d8d2c4'; g.lineWidth = 1; for (let r = 1; r <= R; r++) { g.beginPath(); g.arc(C, C, r * k, 0, Math.PI * 2); g.stroke(); }
+  g.beginPath(); near.forEach((d, sw) => { const [x, y] = P(-sw, Math.min(d, R)); sw ? g.lineTo(x, y) : g.moveTo(x, y); });
+  if (G.deg >= 359) g.closePath(); else g.lineTo(C, C);
+  g.fillStyle = 'rgba(17,17,17,.08)'; g.fill(); g.strokeStyle = '#111'; g.lineWidth = 3; g.stroke();         // 視線能到的範圍，黑線＝最近的東西
+  for (const p of panels) { const a = relA(p.heading); g.strokeStyle = SHEET_HEX; g.lineWidth = 10; g.beginPath(); g.arc(C, C, SHEET_D * k, rad(a - p.w / 2 - 90), rad(a + p.w / 2 - 90)); g.stroke(); }
+  for (const t of (targets.peaks || [])) { const [x, y] = P(relA(t.heading), Math.min(R, depthH(relA(t.heading), t.pitch))); g.fillStyle = '#e3161b'; g.beginPath(); g.arc(x, y, 8 + 10 * t.score, 0, Math.PI * 2); g.fill(); }
+  if (lastShot) {                                             // 你拍的方向（白色扇形，寬＝鏡頭視角）
+    const a = relA(lastShot.heading), d = Math.min(R, depthH(a, shotPitch));
+    g.fillStyle = 'rgba(227,22,27,.18)'; g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.beginPath(); g.moveTo(C, C); g.arc(C, C, d * k, rad(a - HFOV / 2 - 90), rad(a + HFOV / 2 - 90)); g.closePath(); g.fill(); g.stroke();
+  }
+  g.fillStyle = '#111'; g.beginPath(); g.arc(C, C, 7, 0, Math.PI * 2); g.fill();
+  g.font = '18px -apple-system,"PingFang TC",sans-serif'; g.fillStyle = '#111'; g.textBaseline = 'top';
+  g.fillText(`平面圖　手機離地 ${G.h} m　圓圈每圈 1 m`, 16, 14);
+  if (headAbs) { const a = relA(0), [x, y] = P(a, R * .95); g.fillText('N', x - 6, y - 10); }
+  g.fillStyle = '#111'; g.fillRect(S - 40 - 5 * k, S - 30, 5 * k, 6); g.fillText('5 m', S - 40 - 5 * k, S - 56);
+  cv.toBlob(b => { if (b) saveFiles.plan = new File([b], 'capture-light-plan.jpg', { type: 'image/jpeg' }); }, 'image/jpeg', .92);
+}
+
 // ----- 互動空間（A-Frame，第一次進來才下載）-----
 const AF_SRC = 'https://cdn.jsdelivr.net/npm/aframe@1.7.1/dist/aframe-master.min.js';
 const vrOn = { pano: true, focus: false, sheets: true, photo: 'photo' };
@@ -1344,8 +1451,8 @@ function vrSheetsHTML() {
   return panels.map(p => {
     const a = relA(p.heading), w = 2 * SHEET_D * Math.tan(rad(p.w / 2)), h = 2 * SHEET_D * Math.tan(rad(p.h / 2)), b = .05;
     return `<a-entity position="${vrPlace(a, p.pitch, SHEET_D)}" rotation="${p.pitch} ${-a + p.yaw} ${-p.roll}">`
-      + `<a-plane width="${w}" height="${h}" material="color:${SHEET_HEX};opacity:.42;transparent:true;side:double;shader:flat"></a-plane>`
-      + [[0, h / 2, w + b, b], [0, -h / 2, w + b, b], [-w / 2, 0, b, h], [w / 2, 0, b, h]].map(([x, y, ww, hh]) => `<a-plane position="${x} ${y} .002" width="${ww}" height="${hh}" material="color:#111;shader:flat;side:double"></a-plane>`).join('')
+      + `<a-plane width="${w}" height="${h}" material="color:${SHEET_HEX};opacity:.42;transparent:true;side:double;shader:flat;depthTest:false"></a-plane>`
+      + [[0, h / 2, w + b, b], [0, -h / 2, w + b, b], [-w / 2, 0, b, h], [w / 2, 0, b, h]].map(([x, y, ww, hh]) => `<a-plane position="${x} ${y} .002" width="${ww}" height="${hh}" material="color:#111;shader:flat;side:double;depthTest:false"></a-plane>`).join('')
       + `</a-entity>`;
   }).join('');
 }
@@ -1364,7 +1471,13 @@ function vrFaceShot() {
 async function openVR() {
   show('sVR'); $('vrHint').textContent = '下載 3D 空間中…（第一次約 1 MB）';
   try { await loadAframe(); } catch (e) { $('vrHint').textContent = e.message + '，請檢查網路後再按一次。'; return; }
-  const deg = sectors.length * SECT, vdeg = panoH / PPD, a = relA(lastShot.heading), d = 3.2, side = 2 * d * Math.tan(rad(HFOV / 2));
+  const deg = sectors.length * SECT, vdeg = panoH / PPD, a = relA(lastShot.heading); let d = 3.2, side = 2 * d * Math.tan(rad(HFOV / 2));
+  if (!depthGrid) {
+    try { depthGrid = await buildDepth((t) => { $('vrHint').textContent = t + '…'; }); }
+    catch (e) { depthGrid = null; console.warn(e); $('vrHint').textContent = '深度估不出來（' + e.message + '），先用一般的球。'; }
+  }
+  if (depthGrid) d = Math.max(.8, Math.min(3.2, .85 * rayR(a, shotPitch)));      // 照片不要跑到牆後面
+  side = 2 * d * Math.tan(rad(HFOV / 2));
   vrDrawSky(); vrDrawPhoto();
   $('vrBox').innerHTML = `<a-scene embedded vr-mode-ui="enabled:true" loading-screen="enabled:false" device-orientation-permission-ui="enabled:false" renderer="colorManagement:true;antialias:true" background="color:#111" style="width:100%;height:100%">
     <a-entity id="vrRig" rotation="0 ${-a} 0"><a-entity id="vrCam" camera="fov:70" look-controls="reverseMouseDrag:true"></a-entity></a-entity>
@@ -1377,10 +1490,26 @@ async function openVR() {
     </a-entity>
   </a-scene>`;
   vrBuilt = true; vrToggles();
-  $('vrHint').textContent = '轉動手機或用手指拖曳看四周。白框是你拍的照片，貼在你拍的位置；藍色片是遮擋。右下角按鈕可以進 VR。';
+  if (depthGrid) {                                            // 換成有遠近的網格（外面整顆球 + 裡面高畫質那圈）
+    const sc = document.querySelector('a-scene'); if (!sc.hasLoaded) await new Promise(r => sc.addEventListener('loaded', r, { once: true }));
+    const vd = vdeg / 2;
+    document.querySelector('#vrSky').setAttribute('scale', '1 1 1');
+    document.querySelector('#vrSky').setObject3D('mesh', depthMesh(vrCanvas('vrTex'), -deg, 0, -vd, vd, (a, e) => [1 + a / deg, (e + vd) / vdeg], 1));
+    const o = document.querySelector('#vrOuter');
+    if (o) { o.setAttribute('scale', '1 1 1'); o.setObject3D('mesh', depthMesh(vrCanvas('vrSph'), -360, 0, -89, 89, (a, e) => [1 + a / 360, (e + 90) / 180], 1.03)); }
+    drawPlan();
+  } else $('planCv').style.display = 'none';
+  $('vrHint').textContent = depthGrid ? '轉動手機或拖曳看四周；按「往前走」可以走進空間裡（遠近是 AI 估的）。右下角按鈕可以進 VR。' : $('vrHint').textContent;
 }
 $('bVR').onclick = () => openVR();
-$('vrBack').onclick = () => vrFaceShot();
+$('vrBack').onclick = () => { document.querySelector('#vrRig').setAttribute('position', '0 0 0'); vrFaceShot(); };
+function vrWalk(dir) {                                        // 沿著現在看的方向走 0.5 m（最多離原點 4 m）
+  const rig = document.querySelector('#vrRig'), cam = document.querySelector('#vrCam'); if (!rig || !cam) return;
+  const T = AFRAME.THREE, v = new T.Vector3(); cam.object3D.getWorldDirection(v); v.y = 0; v.normalize().multiplyScalar(-.5 * dir);
+  const p = rig.object3D.position.clone().add(v); if (p.length() > 4) p.setLength(4); rig.object3D.position.copy(p);
+}
+$('vrFwd').onclick = () => vrWalk(1); $('vrBwd').onclick = () => vrWalk(-1);
+$('bSavePlan').onclick = () => saveCanvas('plan', $('planCv'));
 $('vrToRec').onclick = () => { show('sSpace'); };
 
 // ----- 即時紅色聚焦：停下來約 1 秒，分析鏡頭現在的畫面；一移動就淡掉 -----
@@ -1460,6 +1589,7 @@ $('bShot2').onclick = async () => {
   const rel = (t) => t ? +angDiff(shotHead, t.heading).toFixed(1) : null;   // 你拍的方向和目標差幾度（＋＝在右邊）
   if (SIM) { $('status4').textContent = '模擬模式：這次沒有上傳。'; return; }
   upload({ mode: 'space', fx: 'panorama-' + cond, space: {
+    phoneHeight: phoneH(), bodyHeight: bodyCm(),
     condition: cond, look: LOOK, theme: PARAM.theme, themeColor: PARAM.theme === 'color' ? PARAM.color : null, panels: LOOK === 'sheets' ? panels : [], apertures, chosen, shotVsChosen: chosen ? +angDiff(shotHead, chosen.heading).toFixed(1) : null, targets, crayon: crayonVer, crayonColor,
     shotVsFocus: rel(targets.focus), shotVsBridge: rel(targets.bridge), shotVsOverlooked: rel(targets.overlooked),
     focusParams: JSON.parse(JSON.stringify(PARAM)), photoDets: photoDets || null, panoDets: regionMaps && regionMaps.dets || null, trained: TRAINED ? { n: TRAINED.n, iou: TRAINED.iou, date: TRAINED.date, version: TRAINED.version || null } : null,
