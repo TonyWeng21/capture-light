@@ -5,25 +5,51 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Capture Light — 系統聚焦</title>
 <style>
-  :root { --red:#e3161b; }
+  :root { --red:#ff6a00; }                                  /* 介面主色：橘（變數名稱沿用 --red） */
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; height:100%; background:#0b0b0b; color:#f2f2f2; font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif; overscroll-behavior:none; }
   .scr { display:none; min-height:100%; padding:20px 18px 28px; flex-direction:column; align-items:center; gap:14px; }
   .scr.on { display:flex; }
+  /* ---- 首頁三種版面（&skin=red / orange / mono）：黑底，色塊用紅／橘／白；內容置中偏上 ---- */
+  body[data-skin=red]    { --sc:#e3161b; --scfg:#fff; }
+  body[data-skin=orange] { --sc:#ff6a00; --scfg:#111; }
+  body[data-skin=mono]   { --sc:#fff;    --scfg:#000; }
+  body[data-skin=yellow] { --sc:#ffd400; --scfg:#111; }
+  body[data-skin=lime]   { --sc:#b6f500; --scfg:#111; }
+  body[data-skin=cyan]   { --sc:#00c8ff; --scfg:#111; }
+  body[data-skin=blue]   { --sc:#2f5bff; --scfg:#fff; }
+  body[data-skin=pink]   { --sc:#ff3d8b; --scfg:#fff; }
+  body[data-skin=violet] { --sc:#8b5cf6; --scfg:#fff; }
+  html:has(body.onStart[data-skin]), body.onStart[data-skin] { background:#000; }
+  #sStart.sk { min-height:100svh; justify-content:flex-start; padding:0 26px calc(28px + env(safe-area-inset-bottom)); gap:16px; background:#000; color:#fff; }
+  #sStart.sk::before { content:''; flex:1 1 0; }            /* 上 1 份、下 1.5 份 → 置中再往上一點 */
+  #sStart.sk::after { content:''; flex:1.5 1 0; order:2; }
+  #sStart.sk .credit { order:3; }                            /* 作者放到最下面 */
+  #sStart.sk h1 { color:#fff; font-size:clamp(24px, 8vw, 34px); white-space:nowrap; letter-spacing:3px; margin:0; line-height:1.05; text-align:center; font-weight:800; }
+  #sStart.sk .sub { color:var(--sc); font-size:12px; letter-spacing:4px; margin-top:-4px; font-weight:600; }
+  #sStart.sk .credit { display:block; }
+  #sStart.sk p { color:#eee; }
+  #sStart.sk .hint { color:#9a9a9a; }
+  #sStart.sk button { background:transparent; color:#fff; border:2px solid #fff; }
+  #sStart.sk button.pri { background:var(--sc); color:var(--scfg); border-color:var(--sc); font-weight:700; padding:14px 34px; font-size:17px; }
+  #sStart.sk input { background:#fff; color:#111; }
+  #sStart.sk input:focus { outline:3px solid var(--sc); }
+  .credit { display:none; text-align:center; font-size:12px; color:#bdbdbd; line-height:1.7; letter-spacing:1px; margin-top:6px; }
+  .credit i { display:inline-block; width:10px; height:10px; background:var(--sc); margin-right:8px; vertical-align:0; }
   h1 { font-size:22px; margin:8px 0 0; color:var(--red); letter-spacing:1px; }
   .sub { font-size:12px; color:#9a9a9a; letter-spacing:1px; margin-top:-8px; }
   p { margin:0; font-size:15px; line-height:1.6; text-align:center; color:#ddd; }
   .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; align-items:center; }
   #fx button { font-size:14px; padding:9px 14px; }
   button { font:inherit; font-size:16px; border:0; border-radius:999px; padding:12px 22px; background:#2a2a2a; color:#fff; }
-  button.pri { background:var(--red); }
-  button.sel { outline:2px solid var(--red); background:#3a1213; }
+  button.pri { background:var(--red); color:#111; font-weight:700; }
+  button.sel { outline:2px solid var(--red); background:#3a2010; }
   button:disabled { opacity:.4; }
   .stage { position:relative; width:min(92vw,520px); aspect-ratio:1/1; touch-action:none; overflow:hidden; border-radius:4px; }
   .stage canvas, .stage video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
   .shutter { width:74px; height:74px; border-radius:50%; background:#fff; border:5px solid #555; padding:0; }
   .hint { font-size:13px; color:#9a9a9a; }
-  .tag { display:inline-block; background:var(--red); color:#fff; font-size:12px; padding:2px 8px; border-radius:3px; margin-right:6px; }
+  .tag { display:inline-block; background:var(--red); color:#111; font-size:12px; padding:2px 8px; border-radius:3px; margin-right:6px; }
   label.sw { font-size:13px; color:#ccc; display:flex; align-items:center; gap:6px; }
   #flash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; }
   #status, #status2 { font-size:12px; color:#777; min-height:16px; }
@@ -60,10 +86,10 @@
   .chips { width:min(92vw,520px); display:flex; flex-direction:column; gap:8px; }
   .chips .row { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
   .chips button { font-size:15px; padding:9px 16px; background:#222; color:#eee; border:2px solid transparent; }
-  .chips button.on { border-color:#fff; background:var(--red); color:#fff; }
+  .chips button.on { border-color:#fff; background:var(--red); color:#111; }
   .chips .row.colors button { width:42px; height:42px; padding:0; border-radius:50%; }
   .chips .row.colors button.on { border-color:#fff; box-shadow:0 0 0 2px #000 inset; }
-  .chips button.pri { background:var(--red); color:#fff; padding:12px 28px; font-size:16px; }
+  .chips button.pri { background:var(--red); color:#111; padding:12px 28px; font-size:16px; }
   .chips .q { text-align:center; font-size:14px; color:#ccc; }
   .chips .st { text-align:center; font-size:12px; color:#9a9a9a; min-height:1em; }
   .cards { display:flex; flex-direction:column; gap:8px; width:min(92vw,520px); }
@@ -77,14 +103,15 @@
 </head>
 <body>
 <section class="scr on" id="sStart">
-  <h1>你的第一眼</h1>
-  <div class="sub">CAPTURE LIGHT — GUIDED FOCUS</div>
+  <h1 id="startTitle">你的第一眼</h1>
+  <div class="sub" id="startSub">CAPTURE LIGHT — GUIDED FOCUS</div>
   <p>拍下一個你想拍的畫面。</p>
   <button class="pri" id="bStart">開始拍攝</button>
   <button id="bSpace">環景・生成空間</button>
   <label class="hint" style="display:flex;align-items:center;gap:8px">你的身高 <input id="inHeight" type="number" inputmode="numeric" min="100" max="220" step="1" style="width:80px;font-size:16px;padding:6px 8px;border-radius:6px;border:0" placeholder="165"> 公分（用來估手機離地多高）</label>
   <button id="bSim" style="display:none">模擬測試（不用轉一圈）</button>
   <p class="hint">照片與選擇只用於研究分析，不會公開。</p>
+  <div class="credit"><i></i>作者　Tony Weng<br>淡江大學建築學系　大四設計　2026</div>
   <div id="status"></div>
 </section>
 
@@ -214,7 +241,7 @@ const SIDE = 1080, MOSAIC = 72, LIVE_MS = 300;
 const POINT = new URLSearchParams(location.search).get('p') || 'A';
 const SESSION = Math.random().toString(36).slice(2, 10);
 const $ = (id) => document.getElementById(id);
-const show = (id) => { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); };
+const show = (id) => { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); document.body.classList.toggle('onStart', id === 'sStart'); window.scrollTo(0, 0); };
 const CUE_ZH = { light: '明暗對比', color: '色彩飽和度', subject: '主體醒目度', line: '構圖線條' };
 let smNear = 0, critters = [], dwell = 0, lastT = performance.now(), awayT = 0;
 let fx = 'frame', stars = [], lastVib = 0, posture = '', stream = null, tilt = { beta: null, gamma: null }, shotTilt = null, shotIndex = 0;
@@ -370,7 +397,7 @@ function drawLoop() {
       lastT = now;
     }
     if (fx === 'frame') {     // 框景：只有這個條件有紅框
-      g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
+      g.strokeStyle = '#ff6a00'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
       const L = Math.min(w, h) * .25; g.lineWidth = 6 + n * 6;
       for (const [qx, qy, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.beginPath(); g.moveTo(qx + dx * L, qy); g.lineTo(qx, qy); g.lineTo(qx, qy + dy * L); g.stroke(); }
     }
@@ -669,7 +696,7 @@ function previewLoop() {
     rowLastS = sNow;
     const cov = Math.round(Math.max(rowCov.reduce((a, v) => a + v, 0), Math.min(360, rowAcc)));
     const msg = fast ? '太快了，慢一點' : !level ? (pitch > 0 ? '手機往下壓一點，對準紅線' : '手機往上抬一點，對準紅線') : '';
-    $('scanInfo').innerHTML = (msg ? `<b style="color:#e3161b">${msg}</b><br>` : '') + `第 ${row + 1} / 3 圈（${ROW_ZH[row]}）：已轉 ${cov}° / 360°<br><span style="font-size:13px;color:#aaa">轉完一圈會自動進下一圈，也可以再按一次按鈕結束</span>`;
+    $('scanInfo').innerHTML = (msg ? `<b style="color:#ff6a00">${msg}</b><br>` : '') + `第 ${row + 1} / 3 圈（${ROW_ZH[row]}）：已轉 ${cov}° / 360°<br><span style="font-size:13px;color:#aaa">轉完一圈會自動進下一圈，也可以再按一次按鈕結束</span>`;
     if (cov >= 350) finishRow();
   }
   if (sweeping && head != null && row === 0) {
@@ -686,7 +713,7 @@ function previewLoop() {
     if (level && swept > painted + .2) {                    // 只用畫面中央附近的直條，變形最少
       const b = Math.min(swept, painted + HFOV / 2); paintStrip(painted, b); paintSphere(painted, b, swept, pitch0); painted = b; pitchLog.push([swept, +pitch.toFixed(1)]);
     }
-    $('scanInfo').innerHTML = (msg ? `<b style="color:#e3161b">${msg}</b><br>` : '') + `已轉 ${Math.round(swept)}° / 360°`;
+    $('scanInfo').innerHTML = (msg ? `<b style="color:#ff6a00">${msg}</b><br>` : '') + `已轉 ${Math.round(swept)}° / 360°`;
     if (swept >= 359) finishSweep();
   }
   panoT = now;
@@ -695,14 +722,14 @@ function previewLoop() {
 }
 function drawGuide(pitch, level, fast) {       // 畫面中央的水平導引線：對準（水平）時變紅色
   const g = $('ov2').getContext('2d'), W = 720, Hh = 960, cy = Hh / 2; g.clearRect(0, 0, W, Hh);
-  g.strokeStyle = level ? '#e3161b' : 'rgba(255,255,255,.7)'; g.lineWidth = level ? 5 : 3;
+  g.strokeStyle = level ? '#ff6a00' : 'rgba(255,255,255,.7)'; g.lineWidth = level ? 5 : 3;
   g.beginPath(); g.moveTo(40, cy); g.lineTo(W - 40, cy); g.stroke();
   const y = cy + Math.max(-1, Math.min(1, pitch / 30)) * 200, x = W / 2;
-  g.fillStyle = level ? '#e3161b' : '#fff';
+  g.fillStyle = level ? '#ff6a00' : '#fff';
   g.beginPath(); g.moveTo(x - 46, y); g.lineTo(x + 6, y - 32); g.lineTo(x + 6, y + 32); g.closePath(); g.fill();   // ← 往左的箭頭
   g.fillRect(x + 6, y - 9, 50, 18);
   if (fast) {                                  // 太快：大字提醒
-    g.fillStyle = 'rgba(227,22,27,.88)'; g.fillRect(W / 2 - 170, 90, 340, 90);
+    g.fillStyle = 'rgba(255,106,0,.88)'; g.fillRect(W / 2 - 170, 90, 340, 90);
     g.fillStyle = '#fff'; g.font = 'bold 46px -apple-system,"PingFang TC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText('慢一點', W / 2, 136); g.textAlign = 'left';
   }
@@ -711,11 +738,11 @@ function drawPreview() {                       // 上方縮圖：全景由右往
   const cv = $('panoPrev'), g = cv.getContext('2d'), W = cv.width, Hc = cv.height;
   g.fillStyle = '#111'; g.fillRect(0, 0, W, Hc);
   if (!pano) { g.strokeStyle = '#333'; g.strokeRect(1, 1, W - 2, Hc - 2); return; }
-  if (row > 0 && sphere) { const w = Hc * 2, ox = (W - w) / 2; g.drawImage(sphere, ox, 0, w, Hc); const sNow = ((h0 - (head || 0)) % 360 + 360) % 360; g.fillStyle = '#e3161b'; g.fillRect(ox + w - sNow / 360 * w - 2, 0, 4, Hc); g.fillRect(ox, (90 - ROWP[row]) / 180 * Hc - 1, w, 2); return; }
+  if (row > 0 && sphere) { const w = Hc * 2, ox = (W - w) / 2; g.drawImage(sphere, ox, 0, w, Hc); const sNow = ((h0 - (head || 0)) % 360 + 360) % 360; g.fillStyle = '#ff6a00'; g.fillRect(ox + w - sNow / 360 * w - 2, 0, 4, Hc); g.fillRect(ox, (90 - ROWP[row]) / 180 * Hc - 1, w, 2); return; }
   const s = Hc / panoH, w = PANO_W * s, ox = (W - w) / 2;
   g.drawImage(pano, ox, 0, w, Hc);
   const x = ox + w - swept * PPD * s;
-  g.fillStyle = '#e3161b'; g.fillRect(x - 2, 0, 4, Hc);
+  g.fillStyle = '#ff6a00'; g.fillRect(x - 2, 0, 4, Hc);
 }
 
 // ----- 轉完：切成 30° 一區，另外整張全景做連續的聚焦圖 -----
@@ -917,7 +944,7 @@ function buildParams(id) {
     + `<div class="prow"><span>門檻</span><input type="range" min="0.3" max="0.9" step="0.05" data-p="thr"><span class="v" data-pv="thr"></span></div>`
     + `<div class="prow" data-only="region"><span>平滑度</span><input type="range" min="0" max="12" step="1" data-p="smooth"><span class="v" data-pv="smooth"></span></div>`
     + `<p class="hint" style="text-align:left">勾選要用來聚焦的線索；權重越高影響越大。門檻越高，紅色範圍越小。</p>`
-    + (TRAINED ? `<p class="hint" style="text-align:left;color:#e3161b">目前使用${TRAINED.source === 'nightly' ? '夜間訓練第 ' + TRAINED.version + ' 版' : '訓練後'}的參數（${TRAINED.n} 張照片，重疊程度 ${Math.round(TRAINED.iou * 100)}%）。<button data-reset style="font-size:12px;padding:4px 10px;margin-left:6px">回到預設</button></p>` : '');
+    + (TRAINED ? `<p class="hint" style="text-align:left;color:#ff6a00">目前使用${TRAINED.source === 'nightly' ? '夜間訓練第 ' + TRAINED.version + ' 版' : '訓練後'}的參數（${TRAINED.n} 張照片，重疊程度 ${Math.round(TRAINED.iou * 100)}%）。<button data-reset style="font-size:12px;padding:4px 10px;margin-left:6px">回到預設</button></p>` : '');
   el.querySelectorAll('[data-method]').forEach(b => b.onclick = () => { PARAM.method = b.dataset.method; paramsChanged(); });
   el.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => { PARAM.theme = b.dataset.theme; setThemeStatus(''); paramsChanged(); });
   el.querySelectorAll('[data-tcolor]').forEach(b => b.onclick = () => { PARAM.color = b.dataset.tcolor; paramsChanged(); });
@@ -1003,9 +1030,9 @@ function renderPano(cv, shot, opt = {}) {
       hg.putImageData(img, 0, 0);
       const sx = s.x0 - x0; g.imageSmoothingEnabled = true; g.drawImage(heat, sx, 0, SECT * PPD, panoH);
       if (s.sal >= t) {                      // 醒目的區：紅框＋線索名稱
-        const b = s.box; g.strokeStyle = '#e3161b'; g.lineWidth = 3;
+        const b = s.box; g.strokeStyle = '#ff6a00'; g.lineWidth = 3;
         g.strokeRect(sx + b.x0 * SECT * PPD, b.y0 * panoH, (b.x1 - b.x0) * SECT * PPD, (b.y1 - b.y0) * panoH);
-        g.fillStyle = '#e3161b'; g.fillRect(sx + 4, 4, 112, 26);
+        g.fillStyle = '#ff6a00'; g.fillRect(sx + 4, 4, 112, 26);
         g.fillStyle = '#fff'; g.font = '16px -apple-system,"PingFang TC",sans-serif'; g.textBaseline = 'middle'; g.fillText(CUE_ZH[s.cue] + ' ' + s.sal.toFixed(2), sx + 10, 17);
       }
     }
@@ -1238,7 +1265,7 @@ async function runAnalysis() {
   cv.width = base.width; cv.height = base.height; const g = cv.getContext('2d');
   const wrap = cv.parentElement;
   for (let i = 0; i < steps.length; i++) {
-    $('anaText').innerHTML = `<b style="color:#e3161b">${i + 1} / ${steps.length}</b>　${steps[i].txt}`;
+    $('anaText').innerHTML = `<b style="color:#ff6a00">${i + 1} / ${steps.length}</b>　${steps[i].txt}`;
     const T = i === steps.length - 1 ? 2200 : 1500, t0 = performance.now();
     await new Promise(done => {
       const tick = () => {
@@ -1425,7 +1452,7 @@ function drawPlan() {
   for (const t of (targets.peaks || [])) { const [x, y] = P(relA(t.heading), Math.min(R, depthH(relA(t.heading), t.pitch))); g.fillStyle = '#e3161b'; g.beginPath(); g.arc(x, y, 8 + 10 * t.score, 0, Math.PI * 2); g.fill(); }
   if (lastShot) {                                             // 你拍的方向（白色扇形，寬＝鏡頭視角）
     const a = relA(lastShot.heading), d = Math.min(R, depthH(a, shotPitch));
-    g.fillStyle = 'rgba(227,22,27,.18)'; g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.beginPath(); g.moveTo(C, C); g.arc(C, C, d * k, rad(a - HFOV / 2 - 90), rad(a + HFOV / 2 - 90)); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = 'rgba(255,106,0,.18)'; g.strokeStyle = '#ff6a00'; g.lineWidth = 2; g.beginPath(); g.moveTo(C, C); g.arc(C, C, d * k, rad(a - HFOV / 2 - 90), rad(a + HFOV / 2 - 90)); g.closePath(); g.fill(); g.stroke();
   }
   g.fillStyle = '#111'; g.beginPath(); g.arc(C, C, 7, 0, Math.PI * 2); g.fill();
   g.font = '18px -apple-system,"PingFang TC",sans-serif'; g.fillStyle = '#111'; g.textBaseline = 'top';
@@ -1563,7 +1590,7 @@ function drawPlanRoom(cv) {
   for (const f of ROOM.famous) { const [x, y] = P(f.a, roomR(f.a) + .45); g.fillStyle = '#e3161b'; g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.fill(); g.font = '15px -apple-system,"PingFang TC",sans-serif'; g.fillText('大家都看', x, y + 18); }
   if (lastShot && $('sVR').classList.contains('on')) {
     const a = relA(lastShot.heading), d = roomR(a);
-    g.fillStyle = 'rgba(227,22,27,.18)'; g.strokeStyle = '#e3161b'; g.lineWidth = 2; g.beginPath(); g.moveTo(C, C); g.arc(C, C, d * k, rad(a - HFOV / 2 - 90), rad(a + HFOV / 2 - 90)); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = 'rgba(255,106,0,.18)'; g.strokeStyle = '#ff6a00'; g.lineWidth = 2; g.beginPath(); g.moveTo(C, C); g.arc(C, C, d * k, rad(a - HFOV / 2 - 90), rad(a + HFOV / 2 - 90)); g.closePath(); g.fill(); g.stroke();
   }
   g.fillStyle = '#111'; g.beginPath(); g.arc(C, C, 7, 0, Math.PI * 2); g.fill();
   g.textAlign = 'left'; g.textBaseline = 'top'; g.font = '18px -apple-system,"PingFang TC",sans-serif';
@@ -2094,6 +2121,7 @@ function drawPanoWindow(g, hd, pt, S) {        // 從全景切出你現在看到
 })();
 
 if (QS.get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
+{ const sk = QS.get('skin') || 'orange'; if (['red', 'orange', 'mono', 'yellow', 'lime', 'cyan', 'blue', 'pink', 'violet'].includes(sk)) { document.body.dataset.skin = sk; $('sStart').classList.add('sk'); $('startTitle').textContent = 'CAPTURE LIGHT'; $('startSub').textContent = 'GUIDED FOCUS'; } document.body.classList.add('onStart'); }
 </script>
 </body>
 </html>
