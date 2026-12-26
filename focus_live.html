@@ -25,16 +25,21 @@
   #sStart.sk::before { content:''; flex:1 1 0; }            /* 上 1 份、下 1.5 份 → 置中再往上一點 */
   #sStart.sk::after { content:''; flex:1.5 1 0; order:2; }
   #sStart.sk .credit { order:3; }                            /* 作者放到最下面 */
-  #sStart.sk h1 { color:#fff; font-size:clamp(24px, 8vw, 34px); white-space:nowrap; letter-spacing:3px; margin:0; line-height:1.05; text-align:center; font-weight:800; }
-  #sStart.sk .sub { color:var(--sc); font-size:12px; letter-spacing:4px; margin-top:-4px; font-weight:600; }
+  #sStart.sk h1 { color:#fff; font-size:clamp(20px, 6.6vw, 28px); white-space:nowrap; letter-spacing:3px; margin:0; line-height:1.05; text-align:center; font-weight:800; }
+  #sStart.sk .sub { color:var(--sc); font-size:11px; letter-spacing:4px; margin-top:-4px; font-weight:600; }
   #sStart.sk .credit { display:block; }
-  #sStart.sk p { color:#eee; }
+  #sStart.sk p { color:#eee; font-size:14px; }
+  #sStart.sk label.hint, #sStart.sk .hint { font-size:12px; }
   #sStart.sk .hint { color:#9a9a9a; }
   #sStart.sk button { background:transparent; color:#fff; border:2px solid #fff; }
-  #sStart.sk button.pri { background:var(--sc); color:var(--scfg); border-color:var(--sc); font-weight:700; padding:14px 34px; font-size:17px; }
+  #sStart.sk button.pri { background:var(--sc); color:var(--scfg); border-color:var(--sc); font-weight:700; padding:13px 30px; font-size:16px; }
   #sStart.sk input { background:#fff; color:#111; }
   #sStart.sk input:focus { outline:3px solid var(--sc); }
-  .credit { display:none; text-align:center; font-size:12px; color:#bdbdbd; line-height:1.7; letter-spacing:1px; margin-top:6px; }
+  #intro { position:fixed; inset:0; z-index:50; background:var(--sc, #ff6a00); clip-path:inset(0 0 0 0 round 0px); display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  #intro b { color:#111; font-size:clamp(20px, 6.6vw, 28px); letter-spacing:3px; font-weight:800; transition:opacity .35s; }
+  #intro.go { transition:clip-path .9s cubic-bezier(.7,0,.2,1); }
+  @media (prefers-reduced-motion: reduce) { #intro { display:none; } }
+  .credit { display:none; text-align:center; font-size:11px; color:#bdbdbd; line-height:1.7; letter-spacing:1px; margin-top:6px; }
   .credit i { display:inline-block; width:10px; height:10px; background:var(--sc); margin-right:8px; vertical-align:0; }
   h1 { font-size:22px; margin:8px 0 0; color:var(--red); letter-spacing:1px; }
   .sub { font-size:12px; color:#9a9a9a; letter-spacing:1px; margin-top:-8px; }
@@ -59,7 +64,8 @@
   .panoPrev canvas { display:block; width:100%; height:auto; }
   .stage.tall { aspect-ratio:3/4; width:min(92vw, 520px, calc((100svh - 430px) * .75)); }
   #sScan, #sShoot, #sSpace, #sRing { padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
-  #sScan, #sShoot, #sTrack { padding-bottom:calc(200px + env(safe-area-inset-bottom)); }
+  #sScan, #sShoot { padding-bottom:calc(200px + env(safe-area-inset-bottom)); }
+  #sTrack { padding-bottom:calc(110px + env(safe-area-inset-bottom)); }
   .panoWrap { width:min(96vw,720px); overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:4px; background:#111; }
   .panoBox { position:relative; }
   .swipeHint { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:rgba(0,0,0,.72); color:#fff; padding:7px 16px; border-radius:999px; font-size:14px; white-space:nowrap; pointer-events:none; animation:nudge 1.4s ease-in-out infinite; transition:opacity .4s; }
@@ -71,7 +77,7 @@
   .panoWrap canvas { display:block; height:260px; width:auto; max-width:none; }
   .shutter.rec { background:#fff; }
   #bSkipRow { position:fixed; right:14px; bottom:calc(112px + env(safe-area-inset-bottom)); z-index:5; font-size:13px; padding:9px 14px; }
-  #bTrShot { margin-top:6px; }                             /* 追蹤頁：快門放在說明文字下面，不壓到按鈕 */
+  #bTrShot { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(14px + env(safe-area-inset-bottom)); z-index:5; }   /* 追蹤頁：快門固定在最下面，不跟著按鈕排數移動 */
   #bPano, #bShot2 { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(96px + env(safe-area-inset-bottom)); z-index:5; }
   .shutter.rec.on { background:var(--red); border-color:#fff; }
   body:not(.debug) .params { display:none; }
@@ -103,6 +109,7 @@
 </style>
 </head>
 <body>
+<div id="intro" style="display:none"><b>CAPTURE LIGHT</b></div>
 <section class="scr on" id="sStart">
   <h1 id="startTitle">你的第一眼</h1>
   <div class="sub" id="startSub">CAPTURE LIGHT — GUIDED FOCUS</div>
@@ -2259,7 +2266,16 @@ function drawPanoWindow(g, hd, pt, S) {        // 從全景切出你現在看到
 
 if (QS.get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
 if (QS.get('mode') === 'track') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); $('bSpace').textContent = '開始即時追蹤'; $('bSpace').onclick = () => startTrack(); }
-{ const sk = QS.get('skin') || 'orange'; if (['red', 'orange', 'mono', 'yellow', 'lime', 'cyan', 'blue', 'pink', 'violet'].includes(sk)) { document.body.dataset.skin = sk; $('sStart').classList.add('sk'); $('startTitle').textContent = 'CAPTURE LIGHT'; $('startSub').textContent = 'GUIDED FOCUS'; } document.body.classList.add('onStart'); }
+{ const sk = QS.get('skin') || 'orange'; if (['red', 'orange', 'mono', 'yellow', 'lime', 'cyan', 'blue', 'pink', 'violet'].includes(sk)) { document.body.dataset.skin = sk; $('sStart').classList.add('sk'); $('startTitle').textContent = 'CAPTURE LIGHT'; $('startSub').textContent = 'GUIDED FOCUS';
+    // 開場：先整個螢幕橘色，再縮成「開始」按鈕
+    const it = $('intro'); it.style.display = 'flex';
+    setTimeout(() => {
+      const r = $('bSpace').getBoundingClientRect(), W = innerWidth, H = innerHeight;
+      it.querySelector('b').style.opacity = 0; it.classList.add('go');
+      it.style.clipPath = `inset(${r.top}px ${W - r.right}px ${H - r.bottom}px ${r.left}px round ${r.height / 2}px)`;
+      setTimeout(() => { it.style.display = 'none'; }, 950);
+    }, 900);
+  } document.body.classList.add('onStart'); }
 </script>
 </body>
 </html>
