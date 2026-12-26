@@ -71,7 +71,8 @@
   .panoWrap canvas { display:block; height:260px; width:auto; max-width:none; }
   .shutter.rec { background:#fff; }
   #bSkipRow { position:fixed; right:14px; bottom:calc(112px + env(safe-area-inset-bottom)); z-index:5; font-size:13px; padding:9px 14px; }
-  #bPano, #bShot2, #bTrShot { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(96px + env(safe-area-inset-bottom)); z-index:5; }
+  #bTrShot { margin-top:6px; }                             /* 追蹤頁：快門放在說明文字下面，不壓到按鈕 */
+  #bPano, #bShot2 { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(96px + env(safe-area-inset-bottom)); z-index:5; }
   .shutter.rec.on { background:var(--red); border-color:#fff; }
   body:not(.debug) .params { display:none; }
   .params { width:min(92vw,520px); background:#151515; border-radius:6px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ddd; }
@@ -1932,7 +1933,7 @@ function trDraw() {
     for (const { start, end } of TR.conn) { const a = L[start], b = L[end]; if (!a || !b || a.v < .5 || b.v < .5) continue; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
     g.fillStyle = '#fff'; for (const p of L) if (p.v > .5) { g.beginPath(); g.arc(p.x, p.y, 4, 0, Math.PI * 2); g.fill(); }
   }
-  if (TR.show.focus && TR.eye && TR.eyeOn) {                                 // 第一眼準星
+  if (false && TR.show.focus && TR.eye && TR.eyeOn) {           // 「第一眼」準星：先拿掉                                 // 第一眼準星
     const { x, y } = TR.eye; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 26, 0, Math.PI * 2); g.stroke();
     g.beginPath(); g.moveTo(x - 40, y); g.lineTo(x - 30, y); g.moveTo(x + 30, y); g.lineTo(x + 40, y); g.moveTo(x, y - 40); g.lineTo(x, y - 30); g.moveTo(x, y + 30); g.lineTo(x, y + 40); g.stroke();
     g.font = '700 18px -apple-system,"PingFang TC",sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText('第一眼', x, y + 58); g.textAlign = 'left';
