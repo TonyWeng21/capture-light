@@ -613,21 +613,22 @@ function introParticles(r) {
       const x = side < 2 ? L + (R - L) * u : (side === 2 ? L : R), y = side < 2 ? (side === 0 ? T : B) : T + (B - T) * u;
       P.push({ x, y, vx: 0, vy: 0, s: 1.6 + Math.random() * 3.6, c: COLS[Math.random() * COLS.length | 0], life: 40 + Math.random() * 30, max: 70, pull: 1 });
     }
-    if (!burst && e >= DUR) { burst = true; spawn(cx, cy, 90, 7, 55, true); }
+    if (!burst && e >= DUR) { burst = true; spawn(cx, cy, 90, 11, 26, true); }   // 落地：噴得快、散得快
     g.clearRect(0, 0, W, H);
     for (const p of P) {
       if (p.life <= 0) continue;
       if (p.pull) {                                                  // 被吸向按鈕，帶一點旋轉
         const dx = cx - p.x, dy = cy - p.y, d = Math.hypot(dx, dy) + 1;
-        p.vx = p.vx * .86 + dx / d * 2.2 + (-dy / d) * 1.1; p.vy = p.vy * .86 + dy / d * 2.2 + (dx / d) * 1.1;
-        if (d < 18) p.life = 0;
-      } else { p.vx *= .92; p.vy = p.vy * .92 + .12; }
+        const f = e < DUR ? 2.2 : 6;                                // 縮完以後還沒進去的粒子加速被吸走
+        p.vx = p.vx * .86 + dx / d * f + (-dy / d) * 1.1; p.vy = p.vy * .86 + dy / d * f + (dx / d) * 1.1;
+        if (d < 18 || (e > DUR && d < 40)) p.life = 0;
+      } else { p.vx *= .88; p.vy = p.vy * .88 + .2; }
       p.x += p.vx; p.y += p.vy; p.life--;
       g.globalAlpha = Math.min(1, p.life / p.max * 1.6); g.fillStyle = p.c;
       g.beginPath(); g.arc(p.x, p.y, p.s, 0, Math.PI * 2); g.fill();
     }
     g.globalAlpha = 1;
-    if (e < DUR + 1100) requestAnimationFrame(tick); else cv.style.display = 'none';
+    if (e < DUR + 520) requestAnimationFrame(tick); else cv.style.display = 'none';
   })(t0);
 }
 
