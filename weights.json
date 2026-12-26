@@ -1,0 +1,22 @@
+{
+  "w": {
+    "subject": 0.0,
+    "color": 1.1,
+    "light": 0.0,
+    "line": 2.0
+  },
+  "thr": 0.6,
+  "smooth": 10,
+  "n": 320,
+  "version": 1,
+  "iou": 0.23,
+  "hit": 0.438,
+  "date": "2026-12-26T17:04:19",
+  "source": "nightly",
+  "sources": {
+    "manual": 320,
+    "crowd-circle": 0,
+    "crowd-shot": 0,
+    "teacher": 0
+  }
+}

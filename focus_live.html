@@ -973,7 +973,8 @@ function regionLayer() {                       // 紅色聚焦區（全景座標
 const PARAM = { method: 'region', theme: 'auto', color: 'red', use: { subject: true, color: true, light: true, line: true }, w: { ...WEIGHTS_DEFAULT }, thr: .6, smooth: 6 };
 // 聚焦訓練頁（train.html）按「套用」後，會把訓練出來的參數存在這個瀏覽器
 let TRAINED = null;
-try {
+const USE_DEFAULT_W = new URLSearchParams(location.search).get('weights') === 'default';   // &weights=default：不用訓練後的參數（對照用）
+if (!USE_DEFAULT_W) try {
   const t = JSON.parse(localStorage.getItem('cl_trained') || 'null');
   if (t && t.w && CUES.some(k => t.w[k] > 0)) {
     TRAINED = t; PARAM.w = { ...t.w }; PARAM.use = Object.fromEntries(CUES.map(k => [k, t.w[k] > 0])); PARAM.thr = t.thr; PARAM.smooth = t.smooth;
@@ -984,7 +985,7 @@ function useTrained(t) {
   TRAINED = t; PARAM.w = { ...t.w }; PARAM.use = Object.fromEntries(CUES.map(k => [k, t.w[k] > 0])); PARAM.thr = t.thr; PARAM.smooth = t.smooth;
   for (const id of ['params1', 'params2']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
 }
-fetch('weights.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(t => {
+if (!USE_DEFAULT_W) fetch('weights.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(t => {
   if (!t || !t.w || !CUES.some(k => t.w[k] > 0)) return;
   if (!TRAINED || (t.date || '') > (TRAINED.date || '')) useTrained(t);
 }).catch(() => {});
@@ -1984,7 +1985,7 @@ function trLoop(now) {
   if (v.videoWidth) {
     squareFrom(v, TRV, 360); trDetect(now); if (TR.show.focus) trFocus(); trDraw();
     TR.frames++; if (now - TR.fpsT > 1000) { TR.fps = TR.frames * 1000 / (now - TR.fpsT); TR.frames = 0; TR.fpsT = now;
-      $('trInfo').textContent = TR.msg || `每秒 ${TR.fps.toFixed(0)} 格・偵測到 ${TR.boxes.filter(b => !b.miss).length} 個物件、${TR.poses.length} 個人的骨架`; }
+      $('trInfo').textContent = TR.msg || `每秒 ${TR.fps.toFixed(0)} 格・偵測到 ${TR.boxes.filter(b => !b.miss).length} 個物件、${TR.poses.length} 個人的骨架・${TRAINED ? '訓練後參數' + (TRAINED.version ? ' v' + TRAINED.version : '') : '預設參數'}`; }
   }
   requestAnimationFrame(trLoop);
 }
