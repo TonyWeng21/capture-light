@@ -59,7 +59,7 @@
   .panoPrev canvas { display:block; width:100%; height:auto; }
   .stage.tall { aspect-ratio:3/4; width:min(92vw, 520px, calc((100svh - 430px) * .75)); }
   #sScan, #sShoot, #sSpace, #sRing { padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
-  #sScan, #sShoot { padding-bottom:calc(200px + env(safe-area-inset-bottom)); }
+  #sScan, #sShoot, #sTrack { padding-bottom:calc(200px + env(safe-area-inset-bottom)); }
   .panoWrap { width:min(96vw,720px); overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:4px; background:#111; }
   .panoBox { position:relative; }
   .swipeHint { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:rgba(0,0,0,.72); color:#fff; padding:7px 16px; border-radius:999px; font-size:14px; white-space:nowrap; pointer-events:none; animation:nudge 1.4s ease-in-out infinite; transition:opacity .4s; }
@@ -71,7 +71,7 @@
   .panoWrap canvas { display:block; height:260px; width:auto; max-width:none; }
   .shutter.rec { background:#fff; }
   #bSkipRow { position:fixed; right:14px; bottom:calc(112px + env(safe-area-inset-bottom)); z-index:5; font-size:13px; padding:9px 14px; }
-  #bPano, #bShot2 { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(96px + env(safe-area-inset-bottom)); z-index:5; }
+  #bPano, #bShot2, #bTrShot { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(96px + env(safe-area-inset-bottom)); z-index:5; }
   .shutter.rec.on { background:var(--red); border-color:#fff; }
   body:not(.debug) .params { display:none; }
   .params { width:min(92vw,520px); background:#151515; border-radius:6px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ddd; }
@@ -187,6 +187,19 @@
   <div id="shootIntro" class="legend" style="text-align:center"></div>
   <div id="shootHint"></div>
   <button class="shutter" id="bShot2" aria-label="拍攝"></button>
+</section>
+
+<!-- ===== 即時追蹤（&mode=track）：不用環景，鏡頭每一格都即時偵測 ===== -->
+<section class="scr" id="sTrack">
+  <div class="sub">LIVE TRACKING · 即時追蹤</div>
+  <div class="stage"><video id="video4" playsinline muted autoplay></video><canvas id="ov4" width="720" height="720"></canvas><div class="flash" id="flash4"></div></div>
+  <div class="chips">
+    <div class="row" id="trTheme"></div>
+    <div class="row colors" id="trColor" style="display:none"></div>
+    <div class="row" id="trShow"></div>
+    <div class="st" id="trInfo">載入中…</div>
+  </div>
+  <button class="shutter" id="bTrShot" aria-label="存這一格"></button>
 </section>
 
 <!-- ===== 4 結果：你的觀看紀錄（蠟筆）＋全景 ===== -->
@@ -1837,6 +1850,129 @@ function alignStep(cur, pitch) {
 }
 const camHead = () => ((head == null ? h0 : head) + (SIM ? 0 : ALN.off) + 360) % 360;
 
+// =====================================================================
+// 即時追蹤：像之前 YOLO 側拍那樣，每一格畫面都重新判斷
+//   紅色聚焦區（四種線索＋主題，跟分析時同一套算法，前後幾格平均讓它穩定跟著走）
+//   物件框（MediaPipe 物件偵測，有編號、平滑移動）、人的骨架（MediaPipe Pose）
+//   「第一眼」準星：整個畫面最醒目的那一點
+// =====================================================================
+const TR = { on: false, sal: null, cv: null, last: 0, frames: 0, fpsT: 0, fps: 0, det: null, pose: null, boxes: [], poses: [], nextId: 1, eye: null,
+  show: { focus: true, box: true, pose: true }, detT: 0, poseT: 0, msg: '' };
+const TRV = document.createElement('canvas'); TRV.width = TRV.height = 360;
+async function trModels() {
+  const mod = await import(MP + '/vision_bundle.mjs'), fs = await mod.FilesetResolver.forVisionTasks(MP + '/wasm');
+  const mk = async (Cls, opt) => { try { return await Cls.createFromOptions(fs, { ...opt, baseOptions: { ...opt.baseOptions, delegate: 'GPU' } }); } catch (e) { return Cls.createFromOptions(fs, { ...opt, baseOptions: { ...opt.baseOptions, delegate: 'CPU' } }); } };
+  TR.det = await mk(mod.ObjectDetector, { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite' }, runningMode: 'VIDEO', scoreThreshold: .35, maxResults: 12 });
+  TR.msg = '物件偵測好了，載入骨架…';
+  TR.pose = await mk(mod.PoseLandmarker, { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' }, runningMode: 'VIDEO', numPoses: 3 });
+  TR.conn = mod.PoseLandmarker.POSE_CONNECTIONS; TR.msg = '';
+}
+function trCrop() { const v = $('video4'), vw = v.videoWidth, vh = v.videoHeight, s = Math.min(vw, vh); return { v, vw, vh, s, ox: (vw - s) / 2, oy: (vh - s) / 2 }; }
+const ZH_OBJ = { person: '人', bicycle: '腳踏車', car: '車', motorcycle: '機車', bus: '公車', truck: '卡車', boat: '船', bird: '鳥', cat: '貓', dog: '狗', bench: '長椅', chair: '椅子', 'potted plant': '盆栽', bottle: '瓶子', cup: '杯子', laptop: '筆電', 'cell phone': '手機', tv: '螢幕', book: '書', umbrella: '傘', backpack: '背包', handbag: '包包', 'dining table': '桌子', clock: '時鐘', 'traffic light': '紅綠燈', kite: '風箏' };
+function trIoU(a, b) { const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h); const i = Math.max(0, x1 - x0) * Math.max(0, y1 - y0); return i / (a.w * a.h + b.w * b.h - i + 1e-6); }
+function trTrack(raw) {                                         // 跟上一格的框配對：同一個東西保持同一個編號，位置平滑移動
+  const out = [];
+  for (const r of raw) {
+    let best = null, bi = .25; for (const b of TR.boxes) { if (b.used || b.label !== r.label) continue; const u = trIoU(b, r); if (u > bi) { bi = u; best = b; } }
+    if (best) { best.used = true; for (const k of ['x', 'y', 'w', 'h']) best[k] += (r[k] - best[k]) * .55; best.score = r.score; best.miss = 0; out.push(best); }
+    else out.push({ ...r, id: TR.nextId++, miss: 0 });
+  }
+  for (const b of TR.boxes) if (!b.used && ++b.miss < 4) out.push(b);  // 短暫沒偵測到先留著，不會一閃一閃
+  out.forEach(b => delete b.used); TR.boxes = out;
+}
+function trDetect(now) {
+  const c = trCrop(), S = 720, k = S / c.s;
+  if (TR.det && now - TR.detT > 90) {
+    TR.detT = now;
+    try {
+      const r = TR.det.detectForVideo(c.v, now), raw = [];
+      for (const d of r.detections) { const b = d.boundingBox, cat = d.categories[0]; raw.push({ x: (b.originX - c.ox) * k, y: (b.originY - c.oy) * k, w: b.width * k, h: b.height * k, label: cat.categoryName, score: cat.score }); }
+      trTrack(raw);
+    } catch (e) {}
+  }
+  if (TR.pose && TR.show.pose && now - TR.poseT > 90) {
+    TR.poseT = now + 1;
+    try { const r = TR.pose.detectForVideo(c.v, now + 1); TR.poses = r.landmarks.map(L => L.map(p => ({ x: (p.x * c.vw - c.ox) * k, y: (p.y * c.vh - c.oy) * k, v: p.visibility ?? 1 }))); } catch (e) {}
+  }
+}
+function trFocus() {                                            // 紅色聚焦：跟分析時同一套四種線索，前後格平均
+  const M = 72, maps = cueMapsFrom(TRV, 0, 0, 360, 360, M, M);
+  maps.dets = TR.boxes.filter(b => !b.miss).map(b => ({ x: b.x / 2, y: b.y / 2, w: b.w / 2, h: b.h / 2, name: b.label, score: b.score }));
+  const sal = combineSal(maps);
+  if (!TR.sal) TR.sal = Float32Array.from(sal); else for (let i = 0; i < sal.length; i++) TR.sal[i] = TR.sal[i] * .6 + sal[i] * .4;
+  let mi = 0; for (let i = 1; i < TR.sal.length; i++) if (TR.sal[i] > TR.sal[mi]) mi = i;
+  TR.eyeOn = TR.sal[mi] > .08;                                 // 選的主題畫面裡沒有 → 不顯示準星
+  const ex = (mi % M + .5) / M * 720, ey = (Math.floor(mi / M) + .5) / M * 720;
+  TR.eye = TR.eye ? { x: TR.eye.x + (ex - TR.eye.x) * .25, y: TR.eye.y + (ey - TR.eye.y) * .25 } : { x: ex, y: ey };
+  const lo = document.createElement('canvas'); lo.width = lo.height = M; const lg = lo.getContext('2d'), li = lg.createImageData(M, M);
+  for (let i = 0; i < M * M; i++) { li.data[i * 4] = li.data[i * 4 + 1] = li.data[i * 4 + 2] = TR.sal[i] * 255; li.data[i * 4 + 3] = 255; }
+  lg.putImageData(li, 0, 0);
+  const R = 180; if (!TR.cv) { TR.cv = document.createElement('canvas'); TR.cv.width = TR.cv.height = R; }
+  const g = TR.cv.getContext('2d', { willReadFrequently: true }); g.clearRect(0, 0, R, R); g.imageSmoothingEnabled = true; g.drawImage(lo, 0, 0, R, R);
+  const d = g.getImageData(0, 0, R, R).data, out = g.createImageData(R, R), o = out.data, T = PARAM.thr * 255;
+  const ins = (x, y) => x >= 0 && y >= 0 && x < R && y < R && d[(y * R + x) * 4] >= T;
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
+    const i = (y * R + x) * 4; if (d[i] < T) continue; const e = !ins(x - 1, y) || !ins(x + 1, y) || !ins(x, y - 1) || !ins(x, y + 1);
+    o[i] = 227; o[i + 1] = e ? 0 : 22; o[i + 2] = e ? 0 : 27; o[i + 3] = e ? 255 : 85;
+  }
+  g.putImageData(out, 0, 0);
+}
+function trDraw() {
+  const g = $('ov4').getContext('2d'), S = 720; g.clearRect(0, 0, S, S);
+  if (TR.show.focus && TR.cv) { g.imageSmoothingEnabled = true; g.drawImage(TR.cv, 0, 0, S, S); }
+  if (TR.show.box) for (const b of TR.boxes) {
+    const hot = PARAM.theme === 'person' ? b.label === 'person' : PARAM.theme === 'animal' ? ANIMALS.includes(b.label) : false;
+    g.strokeStyle = hot ? '#e3161b' : '#fff'; g.lineWidth = hot ? 4 : 2; g.globalAlpha = b.miss ? .4 : 1; g.strokeRect(b.x, b.y, b.w, b.h);
+    const t = `${ZH_OBJ[b.label] || b.label} #${b.id}  ${Math.round(b.score * 100)}%`; g.font = '600 20px -apple-system,"PingFang TC",sans-serif';
+    const tw = g.measureText(t).width + 12; g.fillStyle = hot ? '#e3161b' : 'rgba(0,0,0,.65)'; g.fillRect(b.x, Math.max(0, b.y - 28), tw, 28);
+    g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(t, b.x + 6, Math.max(14, b.y - 14)); g.globalAlpha = 1;
+  }
+  if (TR.show.pose && TR.conn) for (const L of TR.poses) {          // 骨架（跟之前 YOLO 側拍一樣）
+    g.strokeStyle = '#ff6a00'; g.lineWidth = 4; g.lineCap = 'round';
+    for (const { start, end } of TR.conn) { const a = L[start], b = L[end]; if (!a || !b || a.v < .5 || b.v < .5) continue; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
+    g.fillStyle = '#fff'; for (const p of L) if (p.v > .5) { g.beginPath(); g.arc(p.x, p.y, 4, 0, Math.PI * 2); g.fill(); }
+  }
+  if (TR.show.focus && TR.eye && TR.eyeOn) {                                 // 第一眼準星
+    const { x, y } = TR.eye; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 26, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.moveTo(x - 40, y); g.lineTo(x - 30, y); g.moveTo(x + 30, y); g.lineTo(x + 40, y); g.moveTo(x, y - 40); g.lineTo(x, y - 30); g.moveTo(x, y + 30); g.lineTo(x, y + 40); g.stroke();
+    g.font = '700 18px -apple-system,"PingFang TC",sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText('第一眼', x, y + 58); g.textAlign = 'left';
+  }
+}
+function trLoop(now) {
+  if (!TR.on || !$('sTrack').classList.contains('on')) { TR.on = false; return; }
+  const v = $('video4');
+  if (v.videoWidth) {
+    squareFrom(v, TRV, 360); trDetect(now); if (TR.show.focus) trFocus(); trDraw();
+    TR.frames++; if (now - TR.fpsT > 1000) { TR.fps = TR.frames * 1000 / (now - TR.fpsT); TR.frames = 0; TR.fpsT = now;
+      $('trInfo').textContent = TR.msg || `每秒 ${TR.fps.toFixed(0)} 格・偵測到 ${TR.boxes.filter(b => !b.miss).length} 個物件、${TR.poses.length} 個人的骨架`; }
+  }
+  requestAnimationFrame(trLoop);
+}
+function trChips() {
+  const TH = [['auto', '全部'], ['person', '人物'], ['animal', '動物'], ['color', '顏色']], SH = [['focus', '紅色聚焦'], ['box', '物件框'], ['pose', '骨架']];
+  if (!TH.some(([k]) => k === PARAM.theme)) PARAM.theme = 'auto';
+  $('trTheme').innerHTML = TH.map(([k, v]) => `<button data-k="${k}" class="${PARAM.theme === k ? 'on' : ''}">${v}</button>`).join('');
+  $('trColor').innerHTML = Object.entries(THEME_COLORS).map(([k, c]) => `<button data-c="${k}" class="${PARAM.color === k ? 'on' : ''}" style="background:${c.css}" aria-label="${c.zh}"></button>`).join('');
+  $('trColor').style.display = PARAM.theme === 'color' ? '' : 'none';
+  $('trShow').innerHTML = SH.map(([k, v]) => `<button data-s="${k}" class="${TR.show[k] ? 'on' : ''}">${v}</button>`).join('');
+  $('trTheme').querySelectorAll('button').forEach(b => b.onclick = () => { PARAM.theme = b.dataset.k; TR.sal = null; trChips(); });
+  $('trColor').querySelectorAll('button').forEach(b => b.onclick = () => { PARAM.color = b.dataset.c; TR.sal = null; trChips(); });
+  $('trShow').querySelectorAll('button').forEach(b => b.onclick = () => { TR.show[b.dataset.s] = !TR.show[b.dataset.s]; trChips(); });
+}
+async function startTrack() {
+  try { if (!stream) stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false }); }
+  catch (e) { $('status').textContent = '打不開相機：' + e.message; return; }
+  $('video4').srcObject = stream; $('video4').play().catch(() => {});
+  show('sTrack'); trChips(); TR.on = true; TR.fpsT = performance.now(); TR.msg = '下載偵測模型中（第一次約 10 MB）…';
+  requestAnimationFrame(trLoop);
+  trModels().catch(e => { TR.msg = '模型載入失敗：' + e.message + '（紅色聚焦仍可使用）'; });
+}
+$('bTrShot').onclick = () => {                                   // 存這一格：畫面＋目前看到的標示
+  const c = document.createElement('canvas'); c.width = c.height = 1080; const g = c.getContext('2d'), t = trCrop();
+  g.drawImage(t.v, t.ox, t.oy, t.s, t.s, 0, 0, 1080, 1080); g.drawImage($('ov4'), 0, 0, 1080, 1080); flashEl('flash4');
+  c.toBlob(b => { if (!b) return; saveFiles.track = new File([b], 'capture-light-track.jpg', { type: 'image/jpeg' }); saveCanvas('track', c); }, 'image/jpeg', .92);
+};
+
 // ----- 拍攝 -----
 $('bToShoot').onclick = () => { show('sShoot'); shootLoop(); };
 function shootLoop() {
@@ -2121,6 +2257,7 @@ function drawPanoWindow(g, hd, pt, S) {        // 從全景切出你現在看到
 })();
 
 if (QS.get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
+if (QS.get('mode') === 'track') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); $('bSpace').textContent = '開始即時追蹤'; $('bSpace').onclick = () => startTrack(); }
 { const sk = QS.get('skin') || 'orange'; if (['red', 'orange', 'mono', 'yellow', 'lime', 'cyan', 'blue', 'pink', 'violet'].includes(sk)) { document.body.dataset.skin = sk; $('sStart').classList.add('sk'); $('startTitle').textContent = 'CAPTURE LIGHT'; $('startSub').textContent = 'GUIDED FOCUS'; } document.body.classList.add('onStart'); }
 </script>
 </body>
