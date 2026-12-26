@@ -265,7 +265,7 @@ const POINT = new URLSearchParams(location.search).get('p') || 'A';
 const SESSION = Math.random().toString(36).slice(2, 10);
 const $ = (id) => document.getElementById(id);
 const show = (id) => { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); document.body.classList.toggle('onStart', id === 'sStart'); window.scrollTo(0, 0); };
-const CUE_ZH = { light: '明暗對比', color: '色彩飽和度', subject: '主體醒目度', line: '構圖線條' };
+const CUE_ZH = { light: '明暗對比', color: '色彩', subject: '主體醒目度', line: '構圖線條', center: '畫面中央' };
 let smNear = 0, critters = [], dwell = 0, lastT = performance.now(), awayT = 0;
 let fx = 'frame', stars = [], lastVib = 0, posture = '', stream = null, tilt = { beta: null, gamma: null }, shotTilt = null, shotIndex = 0;
 let photo = null, pred = null, user = null, live = null, sm = null, shownAt = 0, firstTapMs = null;
@@ -452,7 +452,25 @@ function boxBlur(src, w, h, r) {
 }
 function norm(a) { let mn = Infinity, mx = -Infinity; for (const v of a) { if (v < mn) mn = v; if (v > mx) mx = v; } const o = new Float32Array(a.length), r = mx - mn || 1; for (let i = 0; i < a.length; i++) o[i] = (a[i] - mn) / r; return o; }
 function cs(ch, w, h) { const o = new Float32Array(ch.length); for (const [c, s] of [[1, 6], [2, 12], [3, 18]]) { const a = boxBlur(ch, w, h, c), b = boxBlur(ch, w, h, s); for (let i = 0; i < o.length; i++) o[i] += Math.abs(a[i] - b[i]); } return o; }
-const WEIGHTS_DEFAULT = { light: 1.0, color: 1.0, subject: 1.2, line: 0.6 };   // 之後由訓練結果取代
+// 色彩 v2（MIT1003 測試後換的）：Lab 顏色對比 + 0.5 × 整張畫面裡少見的顏色；和 trainer/train_focus.py 的 color_cue 相同
+function colorCue(px, w, h) {
+  const n = w * h, a = new Float32Array(n), bb = new Float32Array(n), q = new Int32Array(n), cnt = new Float32Array(144);
+  const lin = v => v > .04045 ? ((v + .055) / 1.055) ** 2.4 : v / 12.92, f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, g = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255, R = lin(r), G = lin(g), B = lin(b);
+    const fx = f((.4124 * R + .3576 * G + .1805 * B) / .9505), fy = f(.2126 * R + .7152 * G + .0722 * B), fz = f((.0193 * R + .1192 * G + .9505 * B) / 1.089);
+    a[i] = 500 * (fx - fy); bb[i] = 200 * (fy - fz);
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    let hu = d === 0 ? 0 : mx === r ? (((g - b) / d) % 6 + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hu *= 60;
+    const sv = mx > 0 ? d / mx : 0;
+    q[i] = (Math.floor(hu / 30 + 1e-6) % 12) * 12 + Math.min(3, (sv * 4 + 1e-6) | 0) * 3 + Math.min(2, (mx * 3 + 1e-6) | 0); cnt[q[i]]++;
+  }
+  const rare = new Float32Array(n); for (let i = 0; i < n; i++) rare[i] = -Math.log(cnt[q[i]] / n + 1e-4);
+  const ca = norm(cs(a, w, h)), cb = norm(cs(bb, w, h)), s = new Float32Array(n); for (let i = 0; i < n; i++) s[i] = ca[i] + cb[i];
+  const lab = norm(s), rr = norm(rare), o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = lab[i] + .5 * rr[i];
+  return o;
+}
+const WEIGHTS_DEFAULT = { light: 1.0, color: 1.0, subject: 1.2, line: 0.6, center: 0 };   // 之後由訓練結果取代
 const WEIGHTS = WEIGHTS_DEFAULT;
 function predict(src, Wt) {
   const WEIGHTS = Wt || WEIGHTS_DEFAULT;
@@ -469,11 +487,10 @@ function predict(src, Wt) {
   }
   br /= bn; bg /= bn; bb /= bn;
   const sorted = Float32Array.from(L).sort(); const med = sorted[n >> 1];
-  const light = new Float32Array(n), color = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
-  const csL = norm(cs(L, N, N)), csA = norm(cs(A, N, N)), csB = norm(cs(B, N, N)), sat = norm(S);
+  const light = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
+  const csL = norm(cs(L, N, N)), color = colorCue(px, N, N);
   for (let i = 0; i < n; i++) {
     light[i] = csL[i] + 0.4 * Math.abs(L[i] - med);
-    color[i] = 0.5 * (csA[i] + csB[i]) + 0.5 * sat[i];
     const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
     subject[i] = Math.hypot(r - br, gg - bg, b - bb);
   }
@@ -500,7 +517,7 @@ function predict(src, Wt) {
   let bx = { x0: x0 / N, y0: y0 / N, x1: (x1 + 1) / N, y1: (y1 + 1) / N };
   const MINB = 0.16;   // 框最小 16%
   for (const [a0, a1] of [['x0', 'x1'], ['y0', 'y1']]) { const c = (bx[a0] + bx[a1]) / 2, h = Math.max(MINB, bx[a1] - bx[a0]) / 2; bx[a0] = Math.max(0, c - h); bx[a1] = Math.min(1, c + h); }
-  const top = Object.entries(WEIGHTS).map(([k, w]) => [k, F[k][bi] * w]).sort((p, q) => q[1] - p[1])[0][0];
+  const top = Object.entries(WEIGHTS).filter(([k]) => F[k]).map(([k, w]) => [k, F[k][bi] * w]).sort((p, q) => q[1] - p[1])[0][0];
   const r = Math.min(0.35, Math.max(0.08, Math.sqrt(area / n / Math.PI)));
   const at = (arr, x, y) => arr[Math.min(N - 1, Math.floor(y * N)) * N + Math.min(N - 1, Math.floor(x * N))];
   const mean = (arr) => arr.reduce((a, b) => a + b, 0) / n;
@@ -827,7 +844,7 @@ function finishSweep() {
 // 依目前參數（用哪些線索、各自權重）重算每一區
 function curWeights() { return Object.fromEntries(CUES.map(k => [k, PARAM.use[k] ? PARAM.w[k] : 0])); }
 function analyze() {
-  const W = curWeights(), keys = CUES, wsum = keys.reduce((a, k) => a + W[k], 0) || 1;
+  const W = curWeights(), keys = PANO_CUES, wsum = keys.reduce((a, k) => a + W[k], 0) || 1;
   for (const s of sectors) { const p = predict(s.tile, W); s.box = p.box; s.top = p.top; s.grid = p.grid; }
   const R = Object.fromEntries(keys.map(k => { const v = sectors.map(s => s.stats[k]); return [k, [Math.min(...v), Math.max(...v)]]; }));
   const nz = (k, v) => { const [a, b] = R[k]; return b - a < 1e-6 ? .5 : (v - a) / (b - a); };
@@ -841,10 +858,13 @@ function analyze() {
 }
 
 // ===== 版本二：整張全景的連續聚焦區（紅色半透明＋紅色輪廓） =====
-const CUES = ['subject', 'color', 'light', 'line'];
+const CUES = ['subject', 'color', 'light', 'line', 'center'];
+const PANO_CUES = CUES.filter(k => k !== 'center');   // 360 環景沒有「中間」，不用畫面中央
 let regionMaps = null;
 // 任一張圖（或其中一塊）→ 四種線索圖（各自正規化）；全景與照片共用同一套
-function cueMapsFrom(src, sx, sy, sw, sh, w, h) {
+// 畫面中央：和 trainer/train_focus.py 的 center_cue 相同
+function centerCue(w, h) { const o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const dx = ((x + .5) / w - .5) / .25, dy = ((y + .5) / h - .5) / .25; o[y * w + x] = Math.exp(-(dx * dx + dy * dy)); } return o; }
+function cueMapsFrom(src, sx, sy, sw, sh, w, h, pano) {
   const n = w * h, c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
   const px = g.getImageData(0, 0, w, h).data;
@@ -856,23 +876,22 @@ function cueMapsFrom(src, sx, sy, sw, sh, w, h) {
     valid[i] = r + gg + b > .02 ? 1 : 0;       // 全黑＝沒拍到的地方
   }
   const sorted = Float32Array.from(L).sort(), med = sorted[n >> 1];
-  const csL = norm(cs(L, w, h)), csA = norm(cs(A, w, h)), csB = norm(cs(B, w, h)), sat = norm(S);
+  const csL = norm(cs(L, w, h)), color = colorCue(px, w, h);
   const mr = boxBlur(R_, w, h, 30), mg = boxBlur(G_, w, h, 30), mb = boxBlur(B_, w, h, 30);   // 主體：和周圍大範圍的顏色差
-  const light = new Float32Array(n), color = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
+  const light = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     light[i] = csL[i] + .4 * Math.abs(L[i] - med);
-    color[i] = .5 * (csA[i] + csB[i]) + .5 * sat[i];
     subject[i] = Math.hypot(R_[i] - mr[i], G_[i] - mg[i], B_[i] - mb[i]);
   }
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; line[i] = Math.hypot(L[i + 1] - L[i - 1], L[i + w] - L[i - w]); }
-  const F = { light: norm(boxBlur(light, w, h, 2)), color: norm(boxBlur(color, w, h, 2)), subject: norm(boxBlur(subject, w, h, 2)), line: norm(boxBlur(line, w, h, 3)) };
+  const F = { light: norm(boxBlur(light, w, h, 2)), color: norm(boxBlur(color, w, h, 2)), subject: norm(boxBlur(subject, w, h, 2)), line: norm(boxBlur(line, w, h, 3)), center: pano ? null : centerCue(w, h) };
   return { w, h, F, valid, R: R_, G: G_, B: B_, sx, sy, sw, sh };
 }
 // 依目前參數把四種線索加權相加 → 平滑 → 正規化 0～1
 function cueSal(m) {
-  const { w, h, F, valid } = m, n = w * h, W = curWeights(), ws = CUES.reduce((a, k) => a + W[k], 0) || 1;
+  const { w, h, F, valid } = m, n = w * h, W = curWeights(), K = CUES.filter(k => F[k] && W[k]), ws = K.reduce((a, k) => a + W[k], 0) || 1;
   let sal = new Float32Array(n);
-  for (let i = 0; i < n; i++) { let v = 0; for (const k of CUES) if (W[k]) v += W[k] * F[k][i]; sal[i] = valid[i] ? v / ws : 0; }
+  for (let i = 0; i < n; i++) { let v = 0; for (const k of K) v += W[k] * F[k][i]; sal[i] = valid[i] ? v / ws : 0; }
   if (PARAM.smooth > 0) sal = boxBlur(sal, w, h, PARAM.smooth);
   return norm(sal);
 }
@@ -956,7 +975,7 @@ function themeCount(dets) {
 function setThemeStatus(t) { document.querySelectorAll('[data-themestatus]').forEach(e => e.textContent = t); }
 function buildRegionMaps() {                   // 全景的線索圖（只算一次）
   const used = sectors.length * SECT * PPD, x0 = PANO_W - used;
-  regionMaps = { ...cueMapsFrom(pano, x0, 0, used, panoH, Math.round(used / 4), Math.round(panoH / 4)), used, dets: regionMaps && regionMaps.used === used ? regionMaps.dets : undefined };
+  regionMaps = { ...cueMapsFrom(pano, x0, 0, used, panoH, Math.round(used / 4), Math.round(panoH / 4), true), used, dets: regionMaps && regionMaps.used === used ? regionMaps.dets : undefined };
 }
 function drawRegion(g) { const c = regionLayer(); g.imageSmoothingEnabled = true; g.drawImage(c, 0, 0, regionMaps.used, panoH); }
 function regionLayer() {                       // 紅色聚焦區（全景座標，寬＝已轉的範圍）
@@ -979,19 +998,19 @@ function regionLayer() {                       // 紅色聚焦區（全景座標
 }
 
 // ===== 聚焦參數（兩個畫面共用一組） =====
-const PARAM = { method: 'region', theme: 'auto', color: 'red', use: { subject: true, color: true, light: true, line: true }, w: { ...WEIGHTS_DEFAULT }, thr: .6, smooth: 6 };
+const PARAM = { method: 'region', theme: 'auto', color: 'red', use: { subject: true, color: true, light: true, line: true, center: false }, w: { ...WEIGHTS_DEFAULT }, thr: .6, smooth: 6 };
 // 聚焦訓練頁（train.html）按「套用」後，會把訓練出來的參數存在這個瀏覽器
 let TRAINED = null;
 const USE_DEFAULT_W = new URLSearchParams(location.search).get('weights') === 'default';   // &weights=default：不用訓練後的參數（對照用）
 if (!USE_DEFAULT_W) try {
   const t = JSON.parse(localStorage.getItem('cl_trained') || 'null');
   if (t && t.w && CUES.some(k => t.w[k] > 0)) {
-    TRAINED = t; PARAM.w = { ...t.w }; PARAM.use = Object.fromEntries(CUES.map(k => [k, t.w[k] > 0])); PARAM.thr = t.thr; PARAM.smooth = t.smooth;
+    TRAINED = t; PARAM.w = { ...WEIGHTS_DEFAULT, ...t.w }; PARAM.use = Object.fromEntries(CUES.map(k => [k, t.w[k] > 0])); PARAM.thr = t.thr; PARAM.smooth = t.smooth;
   }
 } catch (e) {}
 // 夜間訓練（trainer/train_focus.py）發布的 weights.json：比手機上的訓練結果新就用它
 function useTrained(t) {
-  TRAINED = t; PARAM.w = { ...t.w }; PARAM.use = Object.fromEntries(CUES.map(k => [k, t.w[k] > 0])); PARAM.thr = t.thr; PARAM.smooth = t.smooth;
+  TRAINED = t; PARAM.w = { ...WEIGHTS_DEFAULT, ...t.w }; PARAM.use = Object.fromEntries(CUES.map(k => [k, t.w[k] > 0])); PARAM.thr = t.thr; PARAM.smooth = t.smooth;
   for (const id of ['params1', 'params2']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
 }
 if (!USE_DEFAULT_W) fetch('weights.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(t => {
@@ -1020,7 +1039,7 @@ function buildParams(id) {
   el.querySelectorAll('[data-p]').forEach(r => r.oninput = () => { PARAM[r.dataset.p] = +r.value; paramsChanged(); });
   el.querySelectorAll('[data-reset]').forEach(b => b.onclick = () => {
     try { localStorage.removeItem('cl_trained'); } catch (e) {}
-    TRAINED = null; PARAM.w = { ...WEIGHTS_DEFAULT }; PARAM.use = { subject: true, color: true, light: true, line: true }; PARAM.thr = .6; PARAM.smooth = 6;
+    TRAINED = null; PARAM.w = { ...WEIGHTS_DEFAULT }; PARAM.use = { subject: true, color: true, light: true, line: true, center: false }; PARAM.thr = .6; PARAM.smooth = 6;
     for (const id of ['params1', 'params2']) $(id).innerHTML = ''; paramsChanged();
   });
 }
@@ -1314,7 +1333,7 @@ function themeChanged() {                                     // 只改選擇，
 // ----- 分析動畫：一條掃描線由右往左，依序畫出四種線索，最後合起來（約 8 秒）-----
 async function runAnalysis() {
   const my = ++anaRun, cv = $('panoAna'); $('anaChoose').style.display = 'none'; $('bChoose').disabled = true; cv.parentElement.classList.add('locked'); document.querySelectorAll('#sAnalyze .swipeHint').forEach(h => h.classList.add('off'));
-  const steps = [...CUES.filter(k => PARAM.use[k] && PARAM.w[k] > 0).map(k => ({ k, txt: `找「${CUE_ZH[k]}」…` })), { k: null, txt: '把線索合起來，找出你周圍的聚焦點…' }];
+  const steps = [...PANO_CUES.filter(k => PARAM.use[k] && PARAM.w[k] > 0).map(k => ({ k, txt: `找「${CUE_ZH[k]}」…` })), { k: null, txt: '把線索合起來，找出你周圍的聚焦點…' }];
   const saveUse = { ...PARAM.use };
   const layers = [];
   for (const st of steps) {                                   // 先把每一步畫好（比較慢的部分只做一次）

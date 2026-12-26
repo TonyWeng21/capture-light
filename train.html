@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Capture Light — 聚焦訓練</title>
+<style>
+  :root { --red:#e3161b; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; min-height:100%; background:#0b0b0b; color:#f2f2f2; font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif; }
+  .scr { display:none; min-height:100vh; padding:20px 16px 40px; flex-direction:column; align-items:center; gap:14px; }
+  .scr.on { display:flex; }
+  h1 { font-size:22px; margin:8px 0 0; color:var(--red); letter-spacing:1px; }
+  h2 { font-size:16px; margin:6px 0 0; color:#ddd; width:min(94vw,640px); }
+  .sub { font-size:12px; color:#9a9a9a; letter-spacing:1px; margin-top:-8px; }
+  p { margin:0; font-size:14px; line-height:1.6; color:#ccc; width:min(94vw,640px); }
+  .hint { font-size:12px; color:#8a8a8a; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; align-items:center; }
+  button, .file { font:inherit; font-size:15px; border:0; border-radius:999px; padding:11px 20px; background:#2a2a2a; color:#fff; cursor:pointer; }
+  button.pri, .file.pri { background:var(--red); }
+  button.sel { outline:2px solid var(--red); background:#3a1213; }
+  button:disabled { opacity:.35; }
+  .file input { display:none; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:8px; width:min(94vw,640px); }
+  .th { position:relative; aspect-ratio:3/4; border-radius:4px; overflow:hidden; background:#151515; }
+  .th img, .th canvas { width:100%; height:100%; object-fit:cover; display:block; }
+  .th .tag { position:absolute; left:4px; top:4px; font-size:11px; padding:1px 6px; border-radius:3px; background:#444; }
+  .th .tag.ok { background:var(--red); }
+  .th .del { position:absolute; right:3px; top:3px; width:22px; height:22px; padding:0; font-size:13px; line-height:22px; background:rgba(0,0,0,.6); }
+  #paintWrap { position:relative; width:min(94vw,560px); touch-action:none; }
+  #paintWrap canvas { position:absolute; inset:0; width:100%; height:100%; }
+  #cvMask { opacity:.5; }
+  .card { width:min(94vw,640px); background:#151515; border-radius:6px; padding:12px; display:flex; flex-direction:column; gap:8px; font-size:14px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { padding:6px 4px; border-bottom:1px solid #262626; text-align:right; font-variant-numeric:tabular-nums; }
+  td:first-child, th:first-child { text-align:left; color:#bbb; }
+  .bar { height:10px; background:var(--red); border-radius:2px; }
+  .wrow { display:grid; grid-template-columns:96px 1fr 40px; gap:8px; align-items:center; font-size:13px; }
+  .wrow .old { height:4px; background:#666; border-radius:2px; margin-top:3px; }
+  #prog { width:min(94vw,640px); height:6px; background:#222; border-radius:3px; overflow:hidden; }
+  #prog div { height:100%; width:0; background:var(--red); transition:width .1s; }
+  label.sw { font-size:13px; color:#ccc; display:flex; align-items:center; gap:6px; }
+  input[type=range] { accent-color:var(--red); }
+</style>
+</head>
+<body>
+
+<!-- ===== 1 照片清單 ===== -->
+<section class="scr on" id="sList">
+  <h1>聚焦訓練</h1>
+  <div class="sub">CAPTURE LIGHT — TRAIN THE FOCUS</div>
+  <p>1. 加入照片（可以從相簿一次選很多張）。<br>2. 每張照片塗出<b>你第一眼看的地方</b>。<br>3. 標好 3 張以上就可以訓練：程式會找出四種線索的權重、門檻和平滑度，讓紅色聚焦區最接近你塗的地方。</p>
+  <div class="row">
+    <label class="file pri">加入照片<input type="file" id="fPhotos" accept="image/*" multiple></label>
+    <button id="bTrain" disabled>開始訓練</button>
+  </div>
+  <div class="hint" id="countInfo"></div>
+  <div class="grid" id="grid"></div>
+  <h2>訓練資料</h2>
+  <p class="hint">照片和標記只存在這個瀏覽器裡。換手機或清除瀏覽器前，請先匯出。<br>匯出的檔案放進電腦訓練資料夾的 labels/，夜間訓練會自動把它們加進去一起學。</p>
+  <div class="row">
+    <button id="bExportData">匯出訓練資料</button>
+    <label class="file">匯入訓練資料<input type="file" id="fImport" accept="application/json,.json"></label>
+  </div>
+</section>
+
+<!-- ===== 2 標記 ===== -->
+<section class="scr" id="sPaint">
+  <div class="sub" id="paintTitle">標記</div>
+  <p style="text-align:center">用手指塗出<b>你第一眼看的地方</b>，不用很精準。</p>
+  <div id="paintWrap"><canvas id="cvImg"></canvas><canvas id="cvMask"></canvas></div>
+  <div class="row">
+    <button id="bBrush" class="sel">畫筆</button><button id="bErase">橡皮擦</button>
+    <label class="sw">粗細<input type="range" id="brush" min="4" max="24" value="10"></label>
+    <button id="bClear">清除</button>
+  </div>
+  <div class="row"><button id="bPrev">上一張</button><button class="pri" id="bDone">完成</button><button id="bNext">下一張</button></div>
+</section>
+
+<!-- ===== 3 訓練結果 ===== -->
+<section class="scr" id="sResult">
+  <h1>訓練結果</h1>
+  <div class="sub">RESULT</div>
+  <div id="prog"><div></div></div>
+  <div class="hint" id="progTxt"></div>
+  <div class="card" id="metrics"></div>
+  <div class="card" id="weights"></div>
+  <h2>每張照片：白線＝你塗的、紅色＝訓練後程式聚焦</h2>
+  <div class="grid" id="resGrid"></div>
+  <div class="row">
+    <button class="pri" id="bApply">套用到環景網頁</button>
+    <button id="bExportW">下載參數</button>
+    <button id="bBack">回到照片</button>
+  </div>
+  <p class="hint" id="applyInfo"></p>
+</section>
+
+<script>
+// =====================================================================
+// 聚焦訓練：你塗出第一眼的位置 → 搜尋四種線索的權重、門檻、平滑度
+// 特徵計算和 focus_live.html「連續區域」是同一套（同樣的比例：約每度 2 像素）
+// =====================================================================
+const $ = (id) => document.getElementById(id);
+const show = (id) => { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); };
+const CUES = ['subject', 'color', 'light', 'line', 'center'];
+const CUE_ZH = { subject: '主體醒目度', color: '色彩', light: '明暗對比', line: '構圖線條', center: '畫面中央' };
+const DEFAULT = { w: { subject: 1.2, color: 1.0, light: 1.0, line: 0.6, center: 0 }, thr: .6, smooth: 6 };   // focus_live 目前的預設
+const FEAT = 133;            // 特徵圖長邊（和環景頁的解析度一致）
+const LABEL = 720;           // 標記畫布長邊
+const SMOOTHS = [0, 2, 4, 6, 8, 10];
+const THRS = Array.from({ length: 13 }, (_, i) => +(.3 + i * .05).toFixed(2));
+let items = [];              // { id, img(dataURL), w, h, mask(Uint8Array FEAT 解析度), maskURL, feats }
+let cur = -1, trained = null;
+
+// ---------- 特徵：與 focus_live.html 相同 ----------
+function boxBlur(src, w, h, r) {
+  if (r <= 0) return Float32Array.from(src);
+  const out = new Float32Array(src.length), tmp = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < w) { s += src[y * w + xx]; n++; } } tmp[y * w + x] = s / n; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < h) { s += tmp[yy * w + x]; n++; } } out[y * w + x] = s / n; }
+  return out;
+}
+function norm(a) { let mn = Infinity, mx = -Infinity; for (const v of a) { if (v < mn) mn = v; if (v > mx) mx = v; } const o = new Float32Array(a.length), r = mx - mn || 1; for (let i = 0; i < a.length; i++) o[i] = (a[i] - mn) / r; return o; }
+function cs(ch, w, h) { const o = new Float32Array(ch.length); for (const [c, s] of [[1, 6], [2, 12], [3, 18]]) { const a = boxBlur(ch, w, h, c), b = boxBlur(ch, w, h, s); for (let i = 0; i < o.length; i++) o[i] += Math.abs(a[i] - b[i]); } return o; }
+// 色彩 v2（MIT1003 測試後換的）：Lab 顏色對比 + 0.5 × 整張畫面裡少見的顏色；和 trainer/train_focus.py 的 color_cue 相同
+function centerCue(w, h) { const o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const dx = ((x + .5) / w - .5) / .25, dy = ((y + .5) / h - .5) / .25; o[y * w + x] = Math.exp(-(dx * dx + dy * dy)); } return o; }
+function colorCue(px, w, h) {
+  const n = w * h, a = new Float32Array(n), bb = new Float32Array(n), q = new Int32Array(n), cnt = new Float32Array(144);
+  const lin = v => v > .04045 ? ((v + .055) / 1.055) ** 2.4 : v / 12.92, f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, g = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255, R = lin(r), G = lin(g), B = lin(b);
+    const fx = f((.4124 * R + .3576 * G + .1805 * B) / .9505), fy = f(.2126 * R + .7152 * G + .0722 * B), fz = f((.0193 * R + .1192 * G + .9505 * B) / 1.089);
+    a[i] = 500 * (fx - fy); bb[i] = 200 * (fy - fz);
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    let hu = d === 0 ? 0 : mx === r ? (((g - b) / d) % 6 + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hu *= 60;
+    const sv = mx > 0 ? d / mx : 0;
+    q[i] = (Math.floor(hu / 30 + 1e-6) % 12) * 12 + Math.min(3, (sv * 4 + 1e-6) | 0) * 3 + Math.min(2, (mx * 3 + 1e-6) | 0); cnt[q[i]]++;
+  }
+  const rare = new Float32Array(n); for (let i = 0; i < n; i++) rare[i] = -Math.log(cnt[q[i]] / n + 1e-4);
+  const ca = norm(cs(a, w, h)), cb = norm(cs(bb, w, h)), s = new Float32Array(n); for (let i = 0; i < n; i++) s[i] = ca[i] + cb[i];
+  const lab = norm(s), rr = norm(rare), o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = lab[i] + .5 * rr[i];
+  return o;
+}
+function featSize(W, H) { const k = FEAT / Math.max(W, H); return [Math.max(8, Math.round(W * k)), Math.max(8, Math.round(H * k))]; }
+function computeFeats(img) {
+  const [w, h] = featSize(img.naturalWidth, img.naturalHeight), n = w * h;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), S = new Float32Array(n), R_ = new Float32Array(n), G_ = new Float32Array(n), B_ = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
+    R_[i] = r; G_[i] = gg; B_[i] = b; L[i] = (r + gg + b) / 3; A[i] = r - gg; B[i] = b - (r + gg) / 2; S[i] = Math.max(r, gg, b) - Math.min(r, gg, b);
+  }
+  const med = Float32Array.from(L).sort()[n >> 1];
+  const csL = norm(cs(L, w, h)), color = colorCue(px, w, h);
+  const mr = boxBlur(R_, w, h, 30), mg = boxBlur(G_, w, h, 30), mb = boxBlur(B_, w, h, 30);
+  const light = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    light[i] = csL[i] + .4 * Math.abs(L[i] - med);
+    subject[i] = Math.hypot(R_[i] - mr[i], G_[i] - mg[i], B_[i] - mb[i]);
+  }
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; line[i] = Math.hypot(L[i + 1] - L[i - 1], L[i + w] - L[i - w]); }
+  const F = { light: norm(boxBlur(light, w, h, 2)), color: norm(boxBlur(color, w, h, 2)), subject: norm(boxBlur(subject, w, h, 2)), line: norm(boxBlur(line, w, h, 3)), center: centerCue(w, h) };
+  // 平滑是線性的：先把每種線索在每個平滑度下的結果算好，訓練時只要相加
+  const FS = {}; for (const s of SMOOTHS) FS[s] = Object.fromEntries(CUES.map(k => [k, boxBlur(F[k], w, h, s)]));
+  return { w, h, FS };
+}
+
+// ---------- 照片 ----------
+const loadImg = (src) => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src; });
+async function addFile(file) {
+  const im = await loadImg(URL.createObjectURL(file));
+  const k = Math.min(1, 1280 / Math.max(im.naturalWidth, im.naturalHeight));        // 存一份縮小的，避免太大
+  const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+  c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+  const url = c.toDataURL('image/jpeg', .85), im2 = await loadImg(url);
+  items.push({ id: Math.random().toString(36).slice(2, 9), img: url, w: c.width, h: c.height, mask: null, maskURL: null, feats: computeFeats(im2) });
+}
+$('fPhotos').onchange = async (e) => {
+  const files = [...e.target.files]; e.target.value = '';
+  $('countInfo').textContent = '處理照片中…';
+  for (const f of files) { try { await addFile(f); } catch (err) { console.log(err); } renderList(); }
+  save();
+};
+function renderList() {
+  const done = items.filter(it => it.mask).length;
+  $('countInfo').textContent = items.length ? `共 ${items.length} 張，已標記 ${done} 張` + (done < 3 ? '（至少 3 張才能訓練，建議 15 張以上）' : '') : '還沒有照片';
+  $('bTrain').disabled = done < 3;
+  $('grid').innerHTML = items.map((it, i) => `<div class="th" data-i="${i}"><img src="${it.maskURL || it.img}"><span class="tag ${it.mask ? 'ok' : ''}">${it.mask ? '已標記' : '未標記'}</span><button class="del" data-del="${i}">✕</button></div>`).join('');
+  $('grid').querySelectorAll('.th').forEach(el => el.onclick = (e) => { if (e.target.dataset.del) return; openPaint(+el.dataset.i); });
+  $('grid').querySelectorAll('[data-del]').forEach(b => b.onclick = (e) => { e.stopPropagation(); items.splice(+b.dataset.del, 1); renderList(); save(); });
+}
+
+// ---------- 標記（塗出第一眼） ----------
+let painting = false, erase = false, lastPt = null;
+async function openPaint(i) {
+  cur = i; const it = items[i], im = await loadImg(it.img);
+  const k = LABEL / Math.max(it.w, it.h), W = Math.round(it.w * k), H = Math.round(it.h * k);
+  for (const id of ['cvImg', 'cvMask']) { $(id).width = W; $(id).height = H; }
+  $('paintWrap').style.aspectRatio = `${W}/${H}`;
+  $('cvImg').getContext('2d').drawImage(im, 0, 0, W, H);
+  const mg = $('cvMask').getContext('2d'); mg.clearRect(0, 0, W, H);
+  if (it.mask) {                                      // 之前標過：把標記畫回來
+    const { w, h } = it.feats, c = document.createElement('canvas'); c.width = w; c.height = h;
+    const d = c.getContext('2d').createImageData(w, h);
+    for (let p = 0; p < w * h; p++) if (it.mask[p]) { d.data[p * 4] = 227; d.data[p * 4 + 1] = 22; d.data[p * 4 + 2] = 27; d.data[p * 4 + 3] = 255; }
+    c.getContext('2d').putImageData(d, 0, 0); mg.imageSmoothingEnabled = false; mg.drawImage(c, 0, 0, W, H);
+  }
+  $('paintTitle').textContent = `標記 ${i + 1} / ${items.length}`;
+  $('bPrev').disabled = i === 0; $('bNext').disabled = i === items.length - 1;
+  show('sPaint');
+}
+function pt(e) { const r = $('cvMask').getBoundingClientRect(), t = e.touches ? e.touches[0] : e; return [(t.clientX - r.left) / r.width * $('cvMask').width, (t.clientY - r.top) / r.height * $('cvMask').height]; }
+function stroke(a, b) {
+  const g = $('cvMask').getContext('2d'), r = +$('brush').value / 400 * $('cvMask').width;
+  g.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
+  g.strokeStyle = g.fillStyle = 'rgb(227,22,27)'; g.lineWidth = r * 2; g.lineCap = g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+  g.beginPath(); g.arc(b[0], b[1], r, 0, Math.PI * 2); g.fill();
+  g.globalCompositeOperation = 'source-over';
+}
+const mk = $('cvMask');
+mk.addEventListener('pointerdown', (e) => { painting = true; lastPt = pt(e); stroke(lastPt, lastPt); mk.setPointerCapture(e.pointerId); });
+mk.addEventListener('pointermove', (e) => { if (!painting) return; const p = pt(e); stroke(lastPt, p); lastPt = p; });
+mk.addEventListener('pointerup', () => { painting = false; });
+mk.addEventListener('pointercancel', () => { painting = false; });
+$('bBrush').onclick = () => { erase = false; $('bBrush').classList.add('sel'); $('bErase').classList.remove('sel'); };
+$('bErase').onclick = () => { erase = true; $('bErase').classList.add('sel'); $('bBrush').classList.remove('sel'); };
+$('bClear').onclick = () => $('cvMask').getContext('2d').clearRect(0, 0, mk.width, mk.height);
+function commitMask() {                               // 把塗的範圍縮到特徵圖解析度
+  const it = items[cur], { w, h } = it.feats, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(mk, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, m = new Uint8Array(w * h); let n = 0;
+  for (let p = 0; p < w * h; p++) if (d[p * 4 + 3] > 100) { m[p] = 1; n++; }
+  it.mask = n ? m : null;
+  const t = document.createElement('canvas'); t.width = mk.width; t.height = mk.height; const tg = t.getContext('2d');
+  tg.drawImage($('cvImg'), 0, 0); tg.globalAlpha = .55; tg.drawImage(mk, 0, 0);
+  it.maskURL = n ? t.toDataURL('image/jpeg', .6) : null;
+}
+$('bDone').onclick = () => { commitMask(); renderList(); save(); show('sList'); };
+$('bPrev').onclick = () => { commitMask(); openPaint(cur - 1); };
+$('bNext').onclick = () => { commitMask(); save(); openPaint(cur + 1); };
+
+// ---------- 評分 ----------
+// 對每組參數：把四種線索加權相加 → 每張正規化到 0～1 → 用門檻切出紅色區 → 和你塗的區域比
+//   IoU：重疊面積 ÷ 聯集面積（越接近 1 越準）
+//   命中率：程式最醒目的那一點，有沒有落在你塗的範圍裡
+function evalSet(set, w, s) {
+  const ws = CUES.reduce((a, k) => a + w[k], 0); if (ws <= 0) return null;
+  const NB = 40, iouByThr = new Float64Array(THRS.length); let hits = 0; const per = [];
+  for (const it of set) {
+    const { FS } = it.feats, M = it.mask, n = M.length, F = FS[s];
+    const sal = new Float32Array(n); let mn = Infinity, mx = -Infinity, bi = 0;
+    for (let i = 0; i < n; i++) { let v = 0; for (const k of CUES) if (w[k]) v += w[k] * F[k][i]; sal[i] = v; if (v < mn) mn = v; if (v > mx) { mx = v; bi = i; } }
+    if (M[bi]) hits++;
+    const r = mx - mn || 1, pos = new Float64Array(NB), neg = new Float64Array(NB); let P = 0;
+    for (let i = 0; i < n; i++) { const b = Math.min(NB - 1, Math.floor((sal[i] - mn) / r * NB)); if (M[i]) { pos[b]++; P++; } else neg[b]++; }
+    const ious = THRS.map(t => { const b0 = Math.min(NB - 1, Math.ceil(t * NB)); let tp = 0, fp = 0; for (let b = b0; b < NB; b++) { tp += pos[b]; fp += neg[b]; } return tp / (P + fp || 1); });
+    ious.forEach((v, j) => iouByThr[j] += v); per.push(ious);
+  }
+  let bj = 0; for (let j = 1; j < THRS.length; j++) if (iouByThr[j] > iouByThr[bj]) bj = j;
+  return { iou: iouByThr[bj] / set.length, thr: THRS[bj], hit: hits / set.length, per: per.map(p => p[bj]) };
+}
+function evalFixed(set, w, s, thr) { const r = evalSet(set, w, s); return { iou: fixedIoU(set, w, s, thr), hit: r.hit, thr }; }   // 原本的預設門檻下的成績
+function fixedIoU(set, w, s, thr) {
+  let tot = 0;
+  for (const it of set) {
+    const F = it.feats.FS[s], M = it.mask, n = M.length, sal = new Float32Array(n); let mn = Infinity, mx = -Infinity;
+    for (let i = 0; i < n; i++) { let v = 0; for (const k of CUES) if (w[k]) v += w[k] * F[k][i]; sal[i] = v; if (v < mn) mn = v; if (v > mx) mx = v; }
+    const r = mx - mn || 1; let tp = 0, un = 0;
+    for (let i = 0; i < n; i++) { const p = (sal[i] - mn) / r >= thr; if (p && M[i]) tp++; if (p || M[i]) un++; }
+    tot += un ? tp / un : 0;
+  }
+  return tot / set.length;
+}
+
+// ---------- 訓練：座標下降＋多次隨機起點 ----------
+const STEPS = Array.from({ length: 11 }, (_, i) => +(i * .2).toFixed(1));     // 權重 0～2，每 0.2 一格
+async function train() {
+  const set = items.filter(it => it.mask);
+  show('sResult'); $('metrics').innerHTML = ''; $('weights').innerHTML = ''; $('resGrid').innerHTML = ''; $('applyInfo').textContent = '';
+  const before = evalFixed(set, DEFAULT.w, DEFAULT.smooth, DEFAULT.thr);
+  const starts = [{ ...DEFAULT.w }, { subject: 1, color: 1, light: 1, line: 1, center: 1 }];
+  for (let r = 0; r < 4; r++) starts.push(Object.fromEntries(CUES.map(k => [k, STEPS[1 + Math.floor(Math.random() * 10)]])));
+  let best = null, done = 0; const total = starts.length * SMOOTHS.length;
+  for (const s of SMOOTHS) for (const st of starts) {
+    let w = { ...st }, cur_ = evalSet(set, w, s);
+    for (let round = 0; round < 4; round++) {
+      let improved = false;
+      for (const k of CUES) for (const v of STEPS) {
+        if (v === w[k]) continue; const w2 = { ...w, [k]: v }, r = evalSet(set, w2, s);
+        if (r && r.iou > cur_.iou + 1e-4) { w = w2; cur_ = r; improved = true; }
+      }
+      if (!improved) break;
+    }
+    if (!best || cur_.iou > best.r.iou) best = { w, s, r: cur_ };
+    done++; $('prog').firstElementChild.style.width = (done / total * 100) + '%'; $('progTxt').textContent = `搜尋中… ${done} / ${total}`;
+    await new Promise(r => setTimeout(r, 0));
+  }
+  $('progTxt').textContent = `完成：用了 ${set.length} 張已標記的照片。`;
+  trained = { w: best.w, thr: best.r.thr, smooth: best.s, n: set.length, iou: +best.r.iou.toFixed(3), hit: +best.r.hit.toFixed(3),
+    before: { iou: +before.iou.toFixed(3), hit: +before.hit.toFixed(3) }, date: new Date().toISOString() };
+  renderResult(set, best);
+}
+$('bTrain').onclick = train;
+function pct(v) { return Math.round(v * 100) + '%'; }
+function renderResult(set, best) {
+  const t = trained;
+  $('metrics').innerHTML = `<table><tr><th></th><th>原本的預設</th><th>訓練後</th></tr>
+    <tr><td>重疊程度（IoU）</td><td>${pct(t.before.iou)}</td><td><b>${pct(t.iou)}</b></td></tr>
+    <tr><td>最醒目點命中率</td><td>${pct(t.before.hit)}</td><td><b>${pct(t.hit)}</b></td></tr>
+    <tr><td>門檻／平滑度</td><td>${DEFAULT.thr}／${DEFAULT.smooth}</td><td>${t.thr}／${t.smooth}</td></tr></table>
+    <div class="hint">IoU＝紅色區和你塗的區重疊面積 ÷ 兩者合起來的面積。命中率＝程式認為最醒目的那一點落在你塗的範圍裡的比例。${set.length < 15 ? '照片少於 15 張，結果可能只適合這幾張，建議再多標一些。' : ''}</div>`;
+  const mx = 2;
+  $('weights').innerHTML = '<div style="font-size:14px;color:#ddd">各線索的權重（紅＝訓練後，灰＝原本）</div>' + CUES.map(k => `<div class="wrow"><span>${CUE_ZH[k]}</span><div><div class="bar" style="width:${t.w[k] / mx * 100}%"></div><div class="old" style="width:${DEFAULT.w[k] / mx * 100}%"></div></div><span>${t.w[k].toFixed(1)}</span></div>`).join('')
+    + `<div class="hint">權重 0＝這個線索對你的第一眼沒有幫助，套用後會被關掉。</div>`;
+  // 每張照片：紅色預測＋白色輪廓（你塗的）
+  $('resGrid').innerHTML = '';
+  set.forEach(async (it, idx) => {
+    const im = await loadImg(it.img), { w, h, FS } = it.feats, F = FS[best.s], n = w * h;
+    const k = 240 / Math.max(it.w, it.h), W = Math.round(it.w * k), H = Math.round(it.h * k);
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.drawImage(im, 0, 0, W, H);
+    const sal = new Float32Array(n); let mn = Infinity, mx2 = -Infinity;
+    for (let i = 0; i < n; i++) { let v = 0; for (const q of CUES) if (best.w[q]) v += best.w[q] * F[q][i]; sal[i] = v; if (v < mn) mn = v; if (v > mx2) mx2 = v; }
+    const o = document.createElement('canvas'); o.width = w; o.height = h; const og = o.getContext('2d'), d = og.createImageData(w, h);
+    for (let i = 0; i < n; i++) {
+      const p = (sal[i] - mn) / (mx2 - mn || 1) >= best.r.thr, edgeM = it.mask[i] && (!it.mask[i - 1] || !it.mask[i + 1] || !it.mask[i - w] || !it.mask[i + w]);
+      if (edgeM) { d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = 255; d.data[i * 4 + 3] = 255; }
+      else if (p) { d.data[i * 4] = 227; d.data[i * 4 + 1] = 22; d.data[i * 4 + 2] = 27; d.data[i * 4 + 3] = 120; }
+    }
+    og.putImageData(d, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(o, 0, 0, W, H);
+    const div = document.createElement('div'); div.className = 'th'; div.appendChild(c);
+    const tag = document.createElement('span'); tag.className = 'tag ok'; tag.textContent = 'IoU ' + pct(best.r.per[idx]); div.appendChild(tag);
+    $('resGrid').appendChild(div);
+  });
+}
+// 套用：同一個網站（github.io）底下，環景網頁會讀到這組參數
+$('bApply').onclick = () => {
+  try { localStorage.setItem('cl_trained', JSON.stringify(trained)); $('applyInfo').textContent = '已套用 ✓ 在這支手機的同一個瀏覽器打開環景網頁，就會用訓練後的參數。'; }
+  catch (e) { $('applyInfo').textContent = '無法儲存：' + e.message; }
+};
+$('bExportW').onclick = () => download(new Blob([JSON.stringify(trained, null, 2)], { type: 'application/json' }), 'capture-light-weights.json');
+$('bBack').onclick = () => { renderList(); show('sList'); };
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+
+// ---------- 存在瀏覽器（IndexedDB）＋匯出／匯入 ----------
+function db() { return new Promise((ok, no) => { const r = indexedDB.open('cl_train', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
+const pack = () => items.map(it => ({ id: it.id, img: it.img, w: it.w, h: it.h, maskURL: it.maskURL, fw: it.feats.w, fh: it.feats.h, mask: it.mask ? Array.from(it.mask).join('') : null }));
+async function unpack(list) {
+  items = [];
+  for (const p of list) {
+    const im = await loadImg(p.img), feats = computeFeats(im);
+    let mask = null; if (p.mask && feats.w === p.fw && feats.h === p.fh) { mask = new Uint8Array(p.mask.length); for (let i = 0; i < p.mask.length; i++) mask[i] = p.mask.charCodeAt(i) === 49 ? 1 : 0; }
+    items.push({ id: p.id, img: p.img, w: p.w, h: p.h, mask, maskURL: mask ? p.maskURL : null, feats });
+    renderList();
+  }
+}
+let saveT = 0;
+function save() { clearTimeout(saveT); saveT = setTimeout(async () => { try { const d = await db(); d.transaction('kv', 'readwrite').objectStore('kv').put(pack(), 'items'); } catch (e) { console.log(e); } }, 300); }
+$('bExportData').onclick = () => download(new Blob([JSON.stringify({ version: 1, items: pack() })], { type: 'application/json' }), 'capture-light-train-data.json');
+$('fImport').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { const j = JSON.parse(await f.text()); $('countInfo').textContent = '匯入中…'; const old = pack(); await unpack([...old, ...(j.items || [])]); save(); }
+  catch (err) { $('countInfo').textContent = '匯入失敗：' + err.message; }
+};
+(async () => {
+  try { const d = await db(); const r = d.transaction('kv').objectStore('kv').get('items'); r.onsuccess = async () => { if (r.result && r.result.length) { $('countInfo').textContent = '讀取上次的照片…'; await unpack(r.result); } renderList(); }; }
+  catch (e) { renderList(); }
+})();
+</script>
+</body>
+</html>
