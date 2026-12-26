@@ -1933,7 +1933,7 @@ async function trModels() {
   const mk = async (Cls, opt) => { try { return await Cls.createFromOptions(fs, { ...opt, baseOptions: { ...opt.baseOptions, delegate: 'GPU' } }); } catch (e) { return Cls.createFromOptions(fs, { ...opt, baseOptions: { ...opt.baseOptions, delegate: 'CPU' } }); } };
   TR.det = await mk(mod.ObjectDetector, { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite' }, runningMode: 'VIDEO', scoreThreshold: .35, maxResults: 12 });
   TR.msg = '物件偵測好了，載入骨架…';
-  TR.pose = await mk(mod.PoseLandmarker, { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' }, runningMode: 'VIDEO', numPoses: 3 });
+  TR.pose = await mk(mod.PoseLandmarker, { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' }, runningMode: 'VIDEO', numPoses: 3, minPoseDetectionConfidence: .6, minPosePresenceConfidence: .6, minTrackingConfidence: .6 });
   TR.conn = mod.PoseLandmarker.POSE_CONNECTIONS; TR.msg = '';
 }
 function trCrop() { const v = $('video4'), vw = v.videoWidth, vh = v.videoHeight, s = Math.min(vw, vh); return { v, vw, vh, s, ox: (vw - s) / 2, oy: (vh - s) / 2 }; }
@@ -1943,11 +1943,22 @@ function trTrack(raw) {                                         // 跟上一格�
   const out = [];
   for (const r of raw) {
     let best = null, bi = .25; for (const b of TR.boxes) { if (b.used || b.label !== r.label) continue; const u = trIoU(b, r); if (u > bi) { bi = u; best = b; } }
-    if (best) { best.used = true; for (const k of ['x', 'y', 'w', 'h']) best[k] += (r[k] - best[k]) * .55; best.score = r.score; best.miss = 0; out.push(best); }
-    else out.push({ ...r, id: TR.nextId++, miss: 0 });
+    if (best) { best.used = true; for (const k of ['x', 'y', 'w', 'h']) best[k] += (r[k] - best[k]) * .55; best.score = r.score; best.miss = 0; best.hits = (best.hits || 1) + 1; out.push(best); }
+    else out.push({ ...r, id: TR.nextId++, miss: 0, hits: 1 });
   }
   for (const b of TR.boxes) if (!b.used && ++b.miss < 4) out.push(b);  // 短暫沒偵測到先留著，不會一閃一閃
   out.forEach(b => delete b.used); TR.boxes = out;
+}
+const trSure = b => (b.hits || 1) >= 3 && b.score >= .45;   // 連續幾格都看到、而且夠有把握才顯示，減少一閃而過的誤判
+// 只在真的有人的地方畫骨架：椅背、外套之類的形狀容易被骨架模型誤認成人
+function trPoseOK(L) {
+  const vis = L.filter(p => p.v > .5); if (vis.length < 8) return false;
+  const xs = vis.map(p => p.x), ys = vis.map(p => p.y), bx = Math.min(...xs), by = Math.min(...ys), bw = Math.max(...xs) - bx, bh = Math.max(...ys) - by;
+  const cx = bx + bw / 2, cy = by + bh / 2;
+  const people = TR.boxes.filter(b => b.label === 'person' && !b.miss && (b.hits || 1) >= 2);
+  if (people.some(b => cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h && trIoU(b, { x: bx, y: by, w: bw, h: bh }) > .15)) return true;
+  if (TR.det) return false;                                        // 物件偵測有在跑、卻沒看到人 → 不是人
+  const key = [0, 11, 12, 23, 24]; return key.every(i => L[i] && L[i].v > .85);   // 沒有物件偵測時改用比較嚴格的條件
 }
 function trDetect(now) {
   const c = trCrop(), S = 720, k = S / c.s;
@@ -1961,12 +1972,12 @@ function trDetect(now) {
   }
   if (TR.pose && TR.show.pose && now - TR.poseT > 90) {
     TR.poseT = now + 1;
-    try { const r = TR.pose.detectForVideo(c.v, now + 1); TR.poses = r.landmarks.map(L => L.map(p => ({ x: (p.x * c.vw - c.ox) * k, y: (p.y * c.vh - c.oy) * k, v: p.visibility ?? 1 }))); } catch (e) {}
+    try { const r = TR.pose.detectForVideo(c.v, now + 1); TR.poses = r.landmarks.map(L => L.map(p => ({ x: (p.x * c.vw - c.ox) * k, y: (p.y * c.vh - c.oy) * k, v: p.visibility ?? 1 }))).filter(trPoseOK); } catch (e) {}
   }
 }
 function trFocus() {                                            // 紅色聚焦：跟分析時同一套四種線索，前後格平均
   const M = 72, maps = cueMapsFrom(TRV, 0, 0, 360, 360, M, M);
-  maps.dets = TR.boxes.filter(b => !b.miss).map(b => ({ x: b.x / 2, y: b.y / 2, w: b.w / 2, h: b.h / 2, name: b.label, score: b.score }));
+  maps.dets = TR.boxes.filter(b => !b.miss && trSure(b)).map(b => ({ x: b.x / 2, y: b.y / 2, w: b.w / 2, h: b.h / 2, name: b.label, score: b.score }));
   const sal = combineSal(maps);
   if (!TR.sal) TR.sal = Float32Array.from(sal); else for (let i = 0; i < sal.length; i++) TR.sal[i] = TR.sal[i] * .6 + sal[i] * .4;
   let mi = 0; for (let i = 1; i < TR.sal.length; i++) if (TR.sal[i] > TR.sal[mi]) mi = i;
@@ -1990,6 +2001,7 @@ function trDraw() {
   const g = $('ov4').getContext('2d'), S = 720; g.clearRect(0, 0, S, S);
   if (TR.show.focus && TR.cv) { g.imageSmoothingEnabled = true; g.drawImage(TR.cv, 0, 0, S, S); }
   if (TR.show.box) for (const b of TR.boxes) {
+    if (!trSure(b)) continue;
     const hot = PARAM.theme === 'person' ? b.label === 'person' : PARAM.theme === 'animal' ? ANIMALS.includes(b.label) : false;
     g.strokeStyle = hot ? '#e3161b' : '#fff'; g.lineWidth = hot ? 4 : 2; g.globalAlpha = b.miss ? .4 : 1; g.strokeRect(b.x, b.y, b.w, b.h);
     const t = `${ZH_OBJ[b.label] || b.label} #${b.id}  ${Math.round(b.score * 100)}%`; g.font = '600 20px -apple-system,"PingFang TC",sans-serif';
@@ -2013,7 +2025,7 @@ function trLoop(now) {
   if (v.videoWidth) {
     squareFrom(v, TRV, 360); trDetect(now); if (TR.show.focus) trFocus(); trDraw();
     TR.frames++; if (now - TR.fpsT > 1000) { TR.fps = TR.frames * 1000 / (now - TR.fpsT); TR.frames = 0; TR.fpsT = now;
-      $('trInfo').textContent = TR.msg || `每秒 ${TR.fps.toFixed(0)} 格・偵測到 ${TR.boxes.filter(b => !b.miss).length} 個物件、${TR.poses.length} 個人的骨架・${TRAINED ? '訓練後參數' + (TRAINED.version ? ' v' + TRAINED.version : '') : '預設參數'}`; }
+      $('trInfo').textContent = TR.msg || `每秒 ${TR.fps.toFixed(0)} 格・偵測到 ${TR.boxes.filter(b => !b.miss && trSure(b)).length} 個物件、${TR.poses.length} 個人的骨架・${TRAINED ? '訓練後參數' + (TRAINED.version ? ' v' + TRAINED.version : '') : '預設參數'}`; }
   }
   requestAnimationFrame(trLoop);
 }

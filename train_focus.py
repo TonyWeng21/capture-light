@@ -265,7 +265,8 @@ def make_teacher(name, top=0.15):
     if name != 'deepgaze':
         return None
     try:
-        import torch
+        import torch, torch.hub
+        torch.hub._validate_not_a_forked_repo = lambda *a, **k: None   # 避免 GitHub API 次數限制擋住下載
         from scipy.special import logsumexp
         from deepgaze_pytorch.deepgaze2e import DeepGazeIIE
     except Exception as e:
