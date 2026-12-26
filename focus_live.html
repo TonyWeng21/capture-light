@@ -593,33 +593,41 @@ async function openStream() {
 }
 function flashEl(id) { const f = $(id); f.style.transition = 'none'; f.style.opacity = '.7'; requestAnimationFrame(() => { f.style.transition = 'opacity .4s'; f.style.opacity = '0'; }); }
 
-// ----- 開場粒子：橘色碎成粒子，跟著一起被吸進按鈕，落地時再噴一小圈 -----
+// ----- 開場粒子：橘色在縮小的邊緣碎成粒子，被吸進按鈕；落地再噴一圈 -----
 function introParticles(r) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const cv = $('introFx'), dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  const cv = $('introFx'), dpr = Math.min(3, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
   cv.width = W * dpr; cv.height = H * dpr; cv.style.display = 'block'; const g = cv.getContext('2d'); g.scale(dpr, dpr);
-  const col = getComputedStyle(document.body).getPropertyValue('--sc').trim() || '#ff6a00', cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  const P = [];
-  for (let i = 0; i < 260; i++) {                                // 從整個畫面（偏邊緣）出發，晚一點出發的晚一點到
-    const edge = Math.random() < .6, x = edge ? (Math.random() < .5 ? Math.random() * W * .25 : W - Math.random() * W * .25) : Math.random() * W, y = Math.random() * H;
-    P.push({ x0: x, y0: y, tx: cx + (Math.random() - .5) * r.width * .9, ty: cy + (Math.random() - .5) * r.height * .7, d: Math.random() * .25, s: 1.5 + Math.random() * 3.5, sw: (Math.random() - .5) * 2.2 });
-  }
-  const B = [];
-  const t0 = performance.now(), DUR = 620, ease = (t) => t < .5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, DUR = 560;
+  const ease = (t) => t < .5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2;          // 跟橘色縮小的速度一樣
+  const COLS = ['#ff6a00', '#ff8a2a', '#ffb070', '#ffe2c4', '#ffffff'];            // 有亮有暗，疊在橘色上也看得到
+  const P = [], t0 = performance.now(); let burst = false;
+  const spawn = (x, y, n, sp, life, big) => { for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = sp * (.3 + Math.random());
+    P.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: (big ? 2.5 : 1.6) + Math.random() * (big ? 4 : 3), c: COLS[Math.random() * COLS.length | 0], life, max: life }); } };
   (function tick(now) {
-    const e = now - t0; g.clearRect(0, 0, W, H); g.fillStyle = col;
+    const e = now - t0, k = ease(Math.min(1, e / DUR));
+    // 目前橘色的範圍（從整個螢幕縮到按鈕）
+    const L = r.left * k, T = r.top * k, R = W - (W - r.right) * k, B = H - (H - r.bottom) * k;
+    if (e < DUR) for (let i = 0; i < 26; i++) {                     // 邊緣一直剝落出粒子
+      const side = Math.random() * 4 | 0, u = Math.random();
+      const x = side < 2 ? L + (R - L) * u : (side === 2 ? L : R), y = side < 2 ? (side === 0 ? T : B) : T + (B - T) * u;
+      P.push({ x, y, vx: 0, vy: 0, s: 1.6 + Math.random() * 3.6, c: COLS[Math.random() * COLS.length | 0], life: 40 + Math.random() * 30, max: 70, pull: 1 });
+    }
+    if (!burst && e >= DUR) { burst = true; spawn(cx, cy, 90, 7, 55, true); }
+    g.clearRect(0, 0, W, H);
     for (const p of P) {
-      const t = Math.max(0, Math.min(1, (e / DUR - p.d) / (1 - p.d))), k = ease(t), sw = Math.sin(k * Math.PI) * p.sw * 60;   // 繞一點彎再進去
-      const x = p.x0 + (p.tx - p.x0) * k + sw, y = p.y0 + (p.ty - p.y0) * k - sw * .5;
-      g.globalAlpha = t >= 1 ? 0 : .35 + .65 * (1 - t * .5); g.beginPath(); g.arc(x, y, p.s * (1 - k * .6), 0, Math.PI * 2); g.fill();
+      if (p.life <= 0) continue;
+      if (p.pull) {                                                  // 被吸向按鈕，帶一點旋轉
+        const dx = cx - p.x, dy = cy - p.y, d = Math.hypot(dx, dy) + 1;
+        p.vx = p.vx * .86 + dx / d * 2.2 + (-dy / d) * 1.1; p.vy = p.vy * .86 + dy / d * 2.2 + (dx / d) * 1.1;
+        if (d < 18) p.life = 0;
+      } else { p.vx *= .92; p.vy = p.vy * .92 + .12; }
+      p.x += p.vx; p.y += p.vy; p.life--;
+      g.globalAlpha = Math.min(1, p.life / p.max * 1.6); g.fillStyle = p.c;
+      g.beginPath(); g.arc(p.x, p.y, p.s, 0, Math.PI * 2); g.fill();
     }
-    if (e > DUR - 60 && !B.length) for (let i = 0; i < 46; i++) {  // 落地：從按鈕邊緣噴出一小圈
-      const a = Math.random() * Math.PI * 2, sp = 1.5 + Math.random() * 3.5;
-      B.push({ x: cx + Math.cos(a) * r.width / 2, y: cy + Math.sin(a) * r.height / 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, s: 1.2 + Math.random() * 2.4, life: 1 });
-    }
-    for (const b of B) { b.x += b.vx; b.y += b.vy; b.vx *= .93; b.vy = b.vy * .93 + .05; b.life -= .028; if (b.life > 0) { g.globalAlpha = b.life; g.beginPath(); g.arc(b.x, b.y, b.s, 0, Math.PI * 2); g.fill(); } }
     g.globalAlpha = 1;
-    if (e < DUR + 900) requestAnimationFrame(tick); else cv.style.display = 'none';
+    if (e < DUR + 1100) requestAnimationFrame(tick); else cv.style.display = 'none';
   })(t0);
 }
 
