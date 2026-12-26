@@ -37,7 +37,8 @@
   #sStart.sk input:focus { outline:3px solid var(--sc); }
   #intro { position:fixed; inset:0; z-index:50; background:var(--sc, #ff6a00); clip-path:inset(0 0 0 0 round 0px); display:flex; align-items:center; justify-content:center; pointer-events:none; }
   #intro b { color:#111; font-size:clamp(20px, 6.6vw, 28px); letter-spacing:3px; font-weight:800; transition:opacity .35s; }
-  #intro.go { transition:clip-path .9s cubic-bezier(.7,0,.2,1); }
+  #intro.go { transition:clip-path .55s cubic-bezier(.86,0,.07,1); }   /* 先慢後快再急停，像液體被吸進按鈕 */
+  #intro b { transition:opacity .2s, transform .55s cubic-bezier(.86,0,.07,1); }
   @media (prefers-reduced-motion: reduce) { #intro { display:none; } }
   .credit { display:none; text-align:center; font-size:11px; color:#bdbdbd; line-height:1.7; letter-spacing:1px; margin-top:6px; }
   .credit i { display:inline-block; width:10px; height:10px; background:var(--sc); margin-right:8px; vertical-align:0; }
@@ -110,6 +111,7 @@
 </head>
 <body>
 <div id="intro" style="display:none"><b>CAPTURE LIGHT</b></div>
+<canvas id="introFx" style="position:fixed;inset:0;width:100%;height:100%;z-index:51;pointer-events:none;display:none"></canvas>
 <section class="scr on" id="sStart">
   <h1 id="startTitle">你的第一眼</h1>
   <div class="sub" id="startSub">CAPTURE LIGHT — GUIDED FOCUS</div>
@@ -590,6 +592,36 @@ async function openStream() {
   for (const id of ['video2', 'video3']) { $(id).srcObject = stream; $(id).play().catch(() => {}); }
 }
 function flashEl(id) { const f = $(id); f.style.transition = 'none'; f.style.opacity = '.7'; requestAnimationFrame(() => { f.style.transition = 'opacity .4s'; f.style.opacity = '0'; }); }
+
+// ----- 開場粒子：橘色碎成粒子，跟著一起被吸進按鈕，落地時再噴一小圈 -----
+function introParticles(r) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const cv = $('introFx'), dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.display = 'block'; const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const col = getComputedStyle(document.body).getPropertyValue('--sc').trim() || '#ff6a00', cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const P = [];
+  for (let i = 0; i < 260; i++) {                                // 從整個畫面（偏邊緣）出發，晚一點出發的晚一點到
+    const edge = Math.random() < .6, x = edge ? (Math.random() < .5 ? Math.random() * W * .25 : W - Math.random() * W * .25) : Math.random() * W, y = Math.random() * H;
+    P.push({ x0: x, y0: y, tx: cx + (Math.random() - .5) * r.width * .9, ty: cy + (Math.random() - .5) * r.height * .7, d: Math.random() * .25, s: 1.5 + Math.random() * 3.5, sw: (Math.random() - .5) * 2.2 });
+  }
+  const B = [];
+  const t0 = performance.now(), DUR = 620, ease = (t) => t < .5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2;
+  (function tick(now) {
+    const e = now - t0; g.clearRect(0, 0, W, H); g.fillStyle = col;
+    for (const p of P) {
+      const t = Math.max(0, Math.min(1, (e / DUR - p.d) / (1 - p.d))), k = ease(t), sw = Math.sin(k * Math.PI) * p.sw * 60;   // 繞一點彎再進去
+      const x = p.x0 + (p.tx - p.x0) * k + sw, y = p.y0 + (p.ty - p.y0) * k - sw * .5;
+      g.globalAlpha = t >= 1 ? 0 : .35 + .65 * (1 - t * .5); g.beginPath(); g.arc(x, y, p.s * (1 - k * .6), 0, Math.PI * 2); g.fill();
+    }
+    if (e > DUR - 60 && !B.length) for (let i = 0; i < 46; i++) {  // 落地：從按鈕邊緣噴出一小圈
+      const a = Math.random() * Math.PI * 2, sp = 1.5 + Math.random() * 3.5;
+      B.push({ x: cx + Math.cos(a) * r.width / 2, y: cy + Math.sin(a) * r.height / 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, s: 1.2 + Math.random() * 2.4, life: 1 });
+    }
+    for (const b of B) { b.x += b.vx; b.y += b.vy; b.vx *= .93; b.vy = b.vy * .93 + .05; b.life -= .028; if (b.life > 0) { g.globalAlpha = b.life; g.beginPath(); g.arc(b.x, b.y, b.s, 0, Math.PI * 2); g.fill(); } }
+    g.globalAlpha = 1;
+    if (e < DUR + 900) requestAnimationFrame(tick); else cv.style.display = 'none';
+  })(t0);
+}
 
 // ----- 進入流程：直接到環景 -----
 $('bSpace').onclick = async () => {
@@ -2266,15 +2298,36 @@ function drawPanoWindow(g, hd, pt, S) {        // 從全景切出你現在看到
 
 if (QS.get('mode') === 'space') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); }
 if (QS.get('mode') === 'track') { $('bStart').style.display = 'none'; $('bSpace').classList.add('pri'); $('bSpace').textContent = '開始即時追蹤'; $('bSpace').onclick = () => startTrack(); }
+{ // 字體（&font=grotesk / syne / unbounded / bebas / mono / serif）：只換首頁和開場的英文標題，中文配對應的字體
+  const FONTS = { grotesk: ['Space+Grotesk:wght@500;700', "'Space Grotesk'", 'Noto+Sans+TC:wght@400;700', "'Noto Sans TC'"],
+    syne: ['Syne:wght@700;800', "'Syne'", 'Noto+Sans+TC:wght@400;700', "'Noto Sans TC'"],
+    unbounded: ['Unbounded:wght@600;800', "'Unbounded'", 'Noto+Sans+TC:wght@400;700', "'Noto Sans TC'"],
+    bebas: ['Bebas+Neue', "'Bebas Neue'", 'Noto+Sans+TC:wght@400;700', "'Noto Sans TC'"],
+    mono: ['Space+Mono:wght@400;700', "'Space Mono'", 'Noto+Sans+TC:wght@400;700', "'Noto Sans TC'"],
+    serif: ['Instrument+Serif:ital@0;1', "'Instrument Serif'", 'Noto+Serif+TC:wght@400;700', "'Noto Serif TC'"] };
+  const f = FONTS[QS.get('font')];
+  if (f) {
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = `https://fonts.googleapis.com/css2?family=${f[0]}&family=${f[2]}&display=swap`; document.head.appendChild(l);
+    const st = document.createElement('style');
+    st.textContent = `#sStart.sk h1, #intro b { font-family:${f[1]}, sans-serif; ${QS.get('font') === 'bebas' ? 'font-weight:400; letter-spacing:5px; font-size:clamp(30px, 10vw, 40px);' : ''}${QS.get('font') === 'syne' ? 'font-size:clamp(18px, 5.4vw, 24px); letter-spacing:1px;' : ''}${QS.get('font') === 'serif' ? 'font-weight:400; letter-spacing:1px; font-size:clamp(28px, 9vw, 38px);' : ''} }
+      #sStart.sk .sub { font-family:${f[1]}, sans-serif; }
+      #sStart.sk, #sStart.sk button, #sStart.sk p, .credit { font-family:${f[3]}, ${f[1]}, sans-serif; }`;
+    document.head.appendChild(st);
+  }
+}
 { const sk = QS.get('skin') || 'orange'; if (['red', 'orange', 'mono', 'yellow', 'lime', 'cyan', 'blue', 'pink', 'violet'].includes(sk)) { document.body.dataset.skin = sk; $('sStart').classList.add('sk'); $('startTitle').textContent = 'CAPTURE LIGHT'; $('startSub').textContent = 'GUIDED FOCUS';
     // 開場：先整個螢幕橘色，再縮成「開始」按鈕
     const it = $('intro'); it.style.display = 'flex';
     setTimeout(() => {
       const r = $('bSpace').getBoundingClientRect(), W = innerWidth, H = innerHeight;
-      it.querySelector('b').style.opacity = 0; it.classList.add('go');
+      const t = it.querySelector('b'); t.style.opacity = 0; t.style.transform = `translateY(${r.top + r.height / 2 - H / 2}px) scale(.4)`;   // 字跟著被吸進按鈕
+      it.classList.add('go'); introParticles(r);
       it.style.clipPath = `inset(${r.top}px ${W - r.right}px ${H - r.bottom}px ${r.left}px round ${r.height / 2}px)`;
-      setTimeout(() => { it.style.display = 'none'; }, 950);
-    }, 900);
+      setTimeout(() => {                                         // 落地時按鈕像果凍彈一下
+        it.style.display = 'none';
+        $('bSpace').animate([{ transform: 'scale(1.14, .86)' }, { transform: 'scale(.94, 1.06)' }, { transform: 'scale(1.02, .98)' }, { transform: 'scale(1)' }], { duration: 420, easing: 'ease-out' });
+      }, 560);
+    }, 600);
   } document.body.classList.add('onStart'); }
 </script>
 </body>
