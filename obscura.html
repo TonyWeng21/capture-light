@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Capture Light · Obscura</title>
+<style>
+:root{--or:#ff6a00;--ink:#f2f2f2;--mute:#9a9a9a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.5 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;-webkit-user-select:none;user-select:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+section{display:none;position:fixed;inset:0;overflow:auto;padding:calc(14px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
+section.on{display:block}
+button{font:inherit;font-weight:700;color:#111;background:var(--or);border:0;border-radius:12px;min-height:46px;padding:0 18px}
+button.ghost{background:#222;color:var(--ink)}
+button:disabled{opacity:.4}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+h2{font-size:20px;margin:4px 0 6px}
+p.sub{color:var(--mute);margin:0 0 12px;font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+</style>
+</head>
+<body>
+
+<!-- 0 開始 -->
+<style>
+#s0{display:none;place-items:center;text-align:center}
+#s0.on{display:grid}
+#s0 .blk{background:var(--or);color:#111;padding:26px 22px 22px;border-radius:4px;width:min(84vw,340px)}
+#s0 h1{margin:0;font-size:clamp(22px,7vw,30px);letter-spacing:.04em;white-space:nowrap}
+#s0 .blk div{font-size:11px;letter-spacing:.3em;margin-top:2px}
+#s0 p{color:var(--mute);font-size:13px;max-width:320px;margin:18px auto}
+#s0 .credit{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));font-size:11px;color:#777}
+#mload{font-size:12px;color:#777;margin-top:10px}
+</style>
+<section id="s0" class="on"><div>
+  <div class="blk"><h1>CAPTURE LIGHT</h1><div>OBSCURA</div></div>
+  <p>拍一張你想拍的照片。App 會找出你聚焦的東西，把它重組成一個包住你的暗箱，再從暗箱的開口帶你看別的方向。</p>
+  <button id="bStart">開始拍攝</button>
+  <div id="mload">基地模型準備中…</div>
+  <div class="credit">作者 Tony Weng ・ 淡江大學建築學系 大四設計 2026</div>
+</div></section>
+
+<!-- 1 拍照 -->
+<style>
+#s1{padding:0;background:#000}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#s1 .bar{position:absolute;left:0;right:0;bottom:0;padding:14px 16px calc(18px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between;background:#000a}
+#shut{width:74px;height:74px;border-radius:50%;padding:0;border:5px solid #fff;background:var(--or)}
+#s1 .top{position:absolute;left:0;right:0;top:0;padding:calc(12px + env(safe-area-inset-top)) 16px 10px;background:#000a;font-size:13px;color:#ddd}
+#pick{font-size:13px;min-height:40px}
+#geo{font-size:12px;color:#aaa;width:90px;text-align:right}
+</style>
+<section id="s1">
+  <video id="cam" playsinline muted autoplay></video>
+  <div class="top">對準你想拍的東西，按下快門</div>
+  <div class="bar"><label><button id="pick" class="ghost" type="button">相簿</button><input id="file" type="file" accept="image/*" hidden></label><button id="shut" aria-label="快門"></button><span id="geo">定位中…</span></div>
+</section>
+
+<!-- 2 站在哪裡 -->
+<style>
+#mapWrap{position:relative;width:100%;max-width:520px;margin:0 auto;border-radius:10px;overflow:hidden;background:#cfd2d4;touch-action:none}
+#map,#mapOv{display:block;width:100%}
+#mapOv{position:absolute;inset:0;height:100%}
+#thumb{width:84px;height:84px;object-fit:cover;border-radius:8px}
+#face{width:100%;accent-color:var(--or);height:32px}
+#s2 .row.top{margin-bottom:10px}
+#locInfo{font-size:12px;color:var(--mute);flex:1}
+</style>
+<section id="s2">
+  <div class="row top"><img id="thumb" alt="剛拍的照片"><div id="locInfo"><h2>你站在哪裡？</h2>點地圖上你拍照的位置，再拉下面的滑桿對準你面向的方向。</div></div>
+  <div id="mapWrap"><canvas id="map"></canvas><canvas id="mapOv"></canvas></div>
+  <label style="display:block;margin:12px 0 4px;font-size:13px;color:#ccc">面向 <b id="faceV">0°</b></label>
+  <input id="face" type="range" min="0" max="359" step="1" value="0">
+  <div class="row" style="margin-top:12px"><button id="bPlace" disabled>確認位置</button><button id="bRetake" class="ghost">重拍</button></div>
+</section>
+
+<!-- 3 分析 -->
+<style>
+#s3 ol{list-style:none;padding:0;margin:14px 0}
+#s3 li{padding:10px 0;border-bottom:1px solid #222;color:#666;display:flex;gap:10px}
+#s3 li b{width:22px;color:inherit}
+#s3 li.done{color:var(--ink)}#s3 li.done b{color:var(--or)}
+#s3 li small{display:block;color:var(--mute);font-size:12px}
+#focusCard{display:none;gap:12px;align-items:center;background:#111;border-radius:12px;padding:10px;margin-bottom:10px}
+#focusCrop{width:96px;height:96px;border-radius:8px;flex:none}
+#focusTxt{font-size:13px}
+#focusTxt b{font-size:16px;display:block;color:var(--or)}
+</style>
+<section id="s3">
+  <h2>把你聚焦的東西變成暗箱</h2>
+  <p class="sub">不顯示紅色聚焦，但 App 一樣會判斷你最先看的地方。</p>
+  <div id="focusCard"><canvas id="focusCrop" width="192" height="192"></canvas><div id="focusTxt"></div></div>
+  <ol id="steps"></ol>
+  <button id="bEnter" disabled>走進暗箱</button>
+</section>
+
+<!-- 4 暗箱 VR -->
+<style>
+#s4{padding:0;touch-action:none}
+#vr{position:absolute;inset:0;width:100%;height:100%}
+#s4 .top{position:absolute;left:0;right:0;top:0;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;font-size:13px;color:#ddd;text-align:center;pointer-events:none}
+#guide{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:44px;color:var(--or);pointer-events:none;text-shadow:0 0 12px #000}
+#s4 .bar{position:absolute;left:0;right:0;bottom:0;padding:14px 16px calc(18px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between}
+#shut2{width:74px;height:74px;border-radius:50%;padding:0;border:5px solid #fff;background:var(--or)}
+#shotCount{font-size:12px;color:#ccc;width:90px}
+</style>
+<section id="s4">
+  <canvas id="vr"></canvas>
+  <div class="top" id="vrHint">轉動手機看看四周</div>
+  <div id="guide"></div>
+  <div class="bar"><span id="shotCount"></span><button id="shut2" aria-label="重新聚焦拍照"></button><button id="bDone" class="ghost">完成</button></div>
+</section>
+
+<!-- 5 成果 -->
+<style>
+#s5 .card{background:#111;border-radius:12px;overflow:hidden;margin-bottom:14px}
+#s5 .card img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;background:#1a1a1a}
+#s5 .card .cap{padding:10px 12px;display:flex;align-items:center;gap:10px}
+#s5 .card .cap div{flex:1;font-size:13px}
+#s5 .card .cap b{display:block;font-size:15px}
+#s5 .card button{min-height:38px;font-size:13px;padding:0 12px}
+#ops{font-size:12px;color:var(--mute);margin:-4px 0 14px}
+</style>
+<section id="s5">
+  <h2>你的三張照片</h2>
+  <p class="sub" id="ops"></p>
+  <div id="cards"></div>
+  <div class="row"><button id="bObj" class="ghost">下載暗箱 OBJ（Rhino）</button><button id="bAgain">再拍一次</button></div>
+</section>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+{
+const $ = id => document.getElementById(id);
+const deg = Math.PI / 180, wrap = a => ((a % 360) + 540) % 360 - 180;
+const show = id => { for (const s of document.querySelectorAll('section')) s.classList.toggle('on', s.id === id); };
+const MODEL_URL = 'model/site_light.glb', EYE = 1.5;
+const S = { photo: null, geo: null, heading: null, pitch: 0, pos: null, face: 0, focus: null, obj: null, room: null, shots: [] };
+
+// ---------- 判斷聚焦（和 focus_live.html 同一套線索與訓練權重，但不畫紅色） ----------
+function boxBlur(src, w, h, r) {
+  const out = new Float32Array(src.length), tmp = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < w) { s += src[y * w + xx]; n++; } } tmp[y * w + x] = s / n; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < h) { s += tmp[yy * w + x]; n++; } } out[y * w + x] = s / n; }
+  return out;
+}
+function norm(a) { let mn = Infinity, mx = -Infinity; for (const v of a) { if (v < mn) mn = v; if (v > mx) mx = v; } const o = new Float32Array(a.length), r = mx - mn || 1; for (let i = 0; i < a.length; i++) o[i] = (a[i] - mn) / r; return o; }
+function cs(ch, w, h) { const o = new Float32Array(ch.length); for (const [c, s] of [[1, 6], [2, 12], [3, 18]]) { const a = boxBlur(ch, w, h, c), b = boxBlur(ch, w, h, s); for (let i = 0; i < o.length; i++) o[i] += Math.abs(a[i] - b[i]); } return o; }
+function colorCue(px, w, h) {
+  const n = w * h, a = new Float32Array(n), bb = new Float32Array(n), q = new Int32Array(n), cnt = new Float32Array(144);
+  const lin = v => v > .04045 ? ((v + .055) / 1.055) ** 2.4 : v / 12.92, f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, g = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255, R = lin(r), G = lin(g), B = lin(b);
+    const fx = f((.4124 * R + .3576 * G + .1805 * B) / .9505), fy = f(.2126 * R + .7152 * G + .0722 * B), fz = f((.0193 * R + .1192 * G + .9505 * B) / 1.089);
+    a[i] = 500 * (fx - fy); bb[i] = 200 * (fy - fz);
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    let hu = d === 0 ? 0 : mx === r ? (((g - b) / d) % 6 + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hu *= 60;
+    const sv = mx > 0 ? d / mx : 0;
+    q[i] = (Math.floor(hu / 30 + 1e-6) % 12) * 12 + Math.min(3, (sv * 4 + 1e-6) | 0) * 3 + Math.min(2, (mx * 3 + 1e-6) | 0); cnt[q[i]]++;
+  }
+  const rare = new Float32Array(n); for (let i = 0; i < n; i++) rare[i] = -Math.log(cnt[q[i]] / n + 1e-4);
+  const ca = norm(cs(a, w, h)), cb = norm(cs(bb, w, h)), s = new Float32Array(n); for (let i = 0; i < n; i++) s[i] = ca[i] + cb[i];
+  const lab = norm(s), rr = norm(rare), o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = lab[i] + .5 * rr[i];
+  return o;
+}
+function centerCue(w, h) { const o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const dx = ((x + .5) / w - .5) / .25, dy = ((y + .5) / h - .5) / .25; o[y * w + x] = Math.exp(-(dx * dx + dy * dy)); } return o; }
+function cueMapsFrom(src, sx, sy, sw, sh, w, h, pano) {
+  const n = w * h, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), S = new Float32Array(n), valid = new Uint8Array(n);
+  const R_ = new Float32Array(n), G_ = new Float32Array(n), B_ = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
+    R_[i] = r; G_[i] = gg; B_[i] = b; L[i] = (r + gg + b) / 3; A[i] = r - gg; B[i] = b - (r + gg) / 2; S[i] = Math.max(r, gg, b) - Math.min(r, gg, b);
+    valid[i] = r + gg + b > .02 ? 1 : 0;       // 全黑＝沒拍到的地方
+  }
+  const sorted = Float32Array.from(L).sort(), med = sorted[n >> 1];
+  const csL = norm(cs(L, w, h)), color = colorCue(px, w, h);
+  const mr = boxBlur(R_, w, h, 30), mg = boxBlur(G_, w, h, 30), mb = boxBlur(B_, w, h, 30);   // 主體：和周圍大範圍的顏色差
+  const light = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    light[i] = csL[i] + .4 * Math.abs(L[i] - med);
+    subject[i] = Math.hypot(R_[i] - mr[i], G_[i] - mg[i], B_[i] - mb[i]);
+  }
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; line[i] = Math.hypot(L[i + 1] - L[i - 1], L[i + w] - L[i - w]); }
+  const F = { light: norm(boxBlur(light, w, h, 2)), color: norm(boxBlur(color, w, h, 2)), subject: norm(boxBlur(subject, w, h, 2)), line: norm(boxBlur(line, w, h, 3)), center: pano ? null : centerCue(w, h) };
+  return { w, h, F, valid, R: R_, G: G_, B: B_, sx, sy, sw, sh };
+}
+
+const W8 = { color: .8, line: 1.0, center: 1.1 }, SMOOTH = 8, FEAT = 133;
+function focusPoint(img) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, k = FEAT / Math.max(iw, ih);
+  const w = Math.max(8, Math.round(iw * k)), h = Math.max(8, Math.round(ih * k));
+  const m = cueMapsFrom(img, 0, 0, iw, ih, w, h), n = w * h, ws = W8.color + W8.line + W8.center;
+  let sal = new Float32Array(n);
+  for (let i = 0; i < n; i++) sal[i] = (W8.color * m.F.color[i] + W8.line * m.F.line[i] + W8.center * m.F.center[i]) / ws;
+  sal = norm(boxBlur(sal, w, h, SMOOTH));
+  let bi = 0; for (let i = 1; i < n; i++) if (sal[i] > sal[bi]) bi = i;
+  return { u: (bi % w + .5) / w, v: ((bi / w | 0) + .5) / h, color: [m.R[bi], m.G[bi], m.B[bi]] };
+}
+
+// ---------- 基地模型 ----------
+let model = null, box = null, VX = null, VC = null;   // 所有頂點的世界座標與顏色（sRGB 0–1）
+const ray = new THREE.Raycaster();
+const modelReady = (async () => {
+  const res = await fetch(MODEL_URL); const total = +res.headers.get('content-length') || 0;
+  const rd = res.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; $('mload').textContent = `基地模型 ${(got / 1e6).toFixed(1)}${total ? ' / ' + (total / 1e6).toFixed(1) : ''} MB`; }
+  const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+  const g = await new Promise((ok, no) => new GLTFLoader().parse(buf.buffer, '', ok, no));
+  model = g.scene; model.updateMatrixWorld(true);
+  let nv = 0; model.traverse(m => { if (m.isMesh) { m.material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }); nv += m.geometry.attributes.position.count; } });
+  VX = new Float32Array(nv * 3); VC = new Float32Array(nv * 3); let j = 0; const v = new THREE.Vector3();
+  model.traverse(m => { if (!m.isMesh) return; const P = m.geometry.attributes.position, C = m.geometry.attributes.color;
+    for (let i = 0; i < P.count; i++, j++) { v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld); VX[j * 3] = v.x; VX[j * 3 + 1] = v.y; VX[j * 3 + 2] = v.z;
+      for (let c = 0; c < 3; c++) VC[j * 3 + c] = Math.pow(C ? C.getComponent(i, c) : .5, 1 / 2.2); } });
+  box = new THREE.Box3().setFromObject(model);
+  $('mload').textContent = `基地模型就緒（${(nv / 1e4).toFixed(0)} 萬個點）`;
+})().catch(e => { $('mload').textContent = '基地模型載入失敗：' + e.message; });
+function hitFrom(o, d, far = 250) { ray.set(o, d); ray.far = far; ray.near = .3; return ray.intersectObject(model, true)[0] || null; }
+function groundAt(x, z, fromY) { const h = hitFrom(new THREE.Vector3(x, fromY ?? box.max.y + 5, z), new THREE.Vector3(0, -1, 0), 400); return h ? h.point.y : null; }
+const dirOf = (az, el = 0) => new THREE.Vector3(Math.sin(az * deg) * Math.cos(el * deg), Math.sin(el * deg), -Math.cos(az * deg) * Math.cos(el * deg));  // 模型方位：0 = 模型上方（−Z），順時針
+
+// ---------- GPS ↔ 模型 對位（每次確認位置都會記一組，之後自動定位） ----------
+const CAL_KEY = 'cl_obscura_cal';
+const loadCal = () => { try { return JSON.parse(localStorage.getItem(CAL_KEY)) || { pts: [], heads: [] }; } catch (e) { return { pts: [], heads: [] }; } };
+const saveCal = c => { try { localStorage.setItem(CAL_KEY, JSON.stringify(c)); } catch (e) {} };
+function geoToLocal(lat, lon, ref) { return [(lon - ref[1]) * 111320 * Math.cos(ref[0] * deg), (lat - ref[0]) * 110540]; }
+function calSolve(c) {
+  let off = null;
+  if (c.heads.length) { let sx = 0, sy = 0; for (const h of c.heads) { sx += Math.sin(h * deg); sy += Math.cos(h * deg); } off = Math.atan2(sx, sy) / deg; }
+  if (c.pts.length >= 2) {
+    const ref = [c.pts[0].lat, c.pts[0].lon]; let best = null;
+    for (let i = 0; i < c.pts.length; i++) for (let k = i + 1; k < c.pts.length; k++) {
+      const a = c.pts[i], b = c.pts[k], ga = geoToLocal(a.lat, a.lon, ref), gb = geoToLocal(b.lat, b.lon, ref), dg = Math.hypot(gb[0] - ga[0], gb[1] - ga[1]);
+      if (dg > 15 && (!best || dg > best.d)) best = { d: dg, off: wrap(Math.atan2(b.x - a.x, -(b.z - a.z)) / deg - Math.atan2(gb[0] - ga[0], gb[1] - ga[1]) / deg) };
+    }
+    if (best) off = best.off;
+  }
+  if (off === null || !c.pts.length) return { off };
+  const ref = [c.pts[0].lat, c.pts[0].lon], co = Math.cos(off * deg), si = Math.sin(off * deg); let tx = 0, tz = 0;
+  for (const p of c.pts) { const [e, nn] = geoToLocal(p.lat, p.lon, ref); tx += p.x - (e * co + nn * si); tz += p.z + (nn * co - e * si); }
+  tx /= c.pts.length; tz /= c.pts.length;
+  return { off, toModel: (lat, lon) => { const [e, nn] = geoToLocal(lat, lon, ref); return { x: e * co + nn * si + tx, z: -(nn * co - e * si) + tz }; } };
+}
+
+// ---------- 感測器 ----------
+let compass = null, beta = null, ori = null;
+function onOri(e) { ori = e; if (e.webkitCompassHeading != null) compass = e.webkitCompassHeading; else if (e.absolute && e.alpha != null) compass = (360 - e.alpha) % 360; if (e.beta != null) beta = e.beta; }
+async function askSensors() {
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  addEventListener('deviceorientation', onOri); addEventListener('deviceorientationabsolute', onOri);
+  if (navigator.geolocation) navigator.geolocation.watchPosition(p => { S.geo = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }; $('geo').textContent = `GPS ±${Math.round(p.coords.accuracy)} m`; }, () => { $('geo').textContent = '沒有 GPS'; }, { enableHighAccuracy: true });
+  else $('geo').textContent = '沒有 GPS';
+}
+
+// ---------- 0 → 1 拍照 ----------
+$('bStart').onclick = async () => {
+  await askSensors(); show('s1');
+  try { const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false }); $('cam').srcObject = st; }
+  catch (e) { document.querySelector('#s1 .top').textContent = '打不開相機，可以按「相簿」選一張照片'; }
+};
+$('pick').onclick = () => $('file').click();
+$('file').onchange = () => { const f = $('file').files[0]; if (!f) return; const im = new Image(); im.onload = () => gotPhoto(im); im.src = URL.createObjectURL(f); };
+$('shut').onclick = () => {
+  const v = $('cam'); if (!v.videoWidth) return;
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+  const im = new Image(); im.onload = () => gotPhoto(im); im.src = c.toDataURL('image/jpeg', .9);
+};
+function stopCam() { const st = $('cam').srcObject; if (st) for (const t of st.getTracks()) t.stop(); $('cam').srcObject = null; }
+async function gotPhoto(im) {
+  S.photo = im; S.heading = compass; S.pitch = beta != null ? Math.max(-40, Math.min(40, beta - 90)) : 0; S.geoAtShot = S.geo ? { ...S.geo } : null;
+  stopCam(); $('thumb').src = im.src; show('s2'); await modelReady; if (model) initMap();
+}
+$('bRetake').onclick = () => $('bStart').onclick();
+
+// ---------- 2 地圖上確認位置與方向 ----------
+let mapT = null;
+function initMap() {
+  const cv = $('map'), ov = $('mapOv'), sx = box.max.x - box.min.x, sz = box.max.z - box.min.z, W = 760, H = Math.round(W * sz / sx);
+  cv.width = W; cv.height = H; ov.width = W; ov.height = H;
+  if (!initMap.img) {
+    const rr = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); rr.setSize(W, H, false);
+    const sc = new THREE.Scene(); sc.background = new THREE.Color('#cfd2d4'); sc.add(model);
+    const oc = new THREE.OrthographicCamera(box.min.x, box.max.x, -box.min.z, -box.max.z, .1, 1000);
+    oc.position.set(0, box.max.y + 50, 0); oc.up.set(0, 0, -1); oc.lookAt(0, 0, 0);
+    oc.left = box.min.x; oc.right = box.max.x; oc.top = -box.min.z; oc.bottom = -box.max.z; oc.updateProjectionMatrix();
+    rr.render(sc, oc); initMap.img = rr.domElement; sc.remove(model); rr.dispose && 0;
+  }
+  cv.getContext('2d').drawImage(initMap.img, 0, 0, W, H);
+  mapT = { W, H, toPx: (x, z) => [(x - box.min.x) / sx * W, (z - box.min.z) / sz * H], toM: (px, py) => [box.min.x + px / W * sx, box.min.z + py / H * sz] };
+  const cal = calSolve(loadCal()); let guessed = false;
+  if (cal.toModel && S.geoAtShot) { const p = cal.toModel(S.geoAtShot.lat, S.geoAtShot.lon); if (p.x > box.min.x && p.x < box.max.x && p.z > box.min.z && p.z < box.max.z) { setPos(p.x, p.z); guessed = true; } }
+  if (cal.off != null && S.heading != null) setFace(S.heading + cal.off); else if (!S.pos) setFace(0);
+  $('locInfo').innerHTML = guessed ? '<h2>你站在這裡嗎？</h2>依 GPS 自動放好了，不對的話點地圖重放、拉滑桿修正方向。' : '<h2>你站在哪裡？</h2>點地圖上你拍照的位置，再拉下面的滑桿對準你面向的方向。';
+  drawMap();
+}
+function setPos(x, z) { const gy = groundAt(x, z); S.pos = gy === null ? null : new THREE.Vector3(x, gy, z); $('bPlace').disabled = !S.pos; drawMap(); }
+function setFace(a) { S.face = ((Math.round(a) % 360) + 360) % 360; $('face').value = S.face; $('faceV').textContent = S.face + '°'; drawMap(); }
+function drawMap() {
+  if (!mapT) return; const g = $('mapOv').getContext('2d'); g.clearRect(0, 0, mapT.W, mapT.H); if (!S.pos) return;
+  const [px, py] = mapT.toPx(S.pos.x, S.pos.z), L = mapT.W * .14, a = S.face * deg, half = 26 * deg;
+  g.fillStyle = '#ff6a0055'; g.beginPath(); g.moveTo(px, py); g.arc(px, py, L, a - Math.PI / 2 - half, a - Math.PI / 2 + half); g.closePath(); g.fill();
+  g.fillStyle = '#ff6a00'; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(px, py, 9, 0, 7); g.fill(); g.stroke();
+}
+$('mapOv').addEventListener('pointerdown', e => { if (!mapT) return; const r = $('mapOv').getBoundingClientRect(); const [x, z] = mapT.toM((e.clientX - r.left) / r.width * mapT.W, (e.clientY - r.top) / r.height * mapT.H); setPos(x, z); if (!S.pos) $('locInfo').innerHTML = '<h2>那裡沒有地面</h2>港內水面和沒掃到的地方不能站，換一個位置。'; });
+$('face').oninput = () => setFace(+$('face').value);
+$('bPlace').onclick = () => {
+  const c = loadCal();
+  if (S.geoAtShot && S.geoAtShot.acc < 30) c.pts.push({ lat: S.geoAtShot.lat, lon: S.geoAtShot.lon, x: S.pos.x, z: S.pos.z });
+  if (S.heading != null) c.heads.push(wrap(S.face - S.heading));
+  c.pts = c.pts.slice(-12); c.heads = c.heads.slice(-12); saveCal(c);
+  show('s3'); setTimeout(analyse, 50);
+};
+
+// ---------- 3 分析：聚焦 → 模型物件 → 切拉轉挖 → 暗箱 ----------
+const STEPS = [['看', '判斷你最先看的地方'], ['找', '在基地模型裡找出那個東西'], ['切', '把物件切成一片片輪廓'], ['拉', '把輪廓拉長，繞成一圈'], ['轉', '把那一圈轉向你，包住你'], ['挖', '在被忽略的方向挖出小開口']];
+function stepUI(k, note) { $('steps').innerHTML = STEPS.map(([v, t], i) => `<li class="${i < k ? 'done' : ''}"><b>${v}</b><div>${t}${i < k && note[i] ? `<small>${note[i]}</small>` : ''}</div></li>`).join(''); }
+const tick = () => new Promise(r => setTimeout(r, 120));
+async function analyse() {
+  const note = []; stepUI(0, note);
+  const im = S.photo, iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+  const f = focusPoint(im); const hf = (iw < ih ? 52 : 66), vf = 2 * Math.atan(Math.tan(hf / 2 * deg) * ih / iw) / deg;
+  const az = S.face + (f.u - .5) * hf, el = S.pitch + (.5 - f.v) * vf;
+  // 聚焦點的小圖（不畫紅色，只裁出來給你看）
+  const cg = $('focusCrop').getContext('2d'), cs_ = Math.min(iw, ih) * .28; cg.drawImage(im, f.u * iw - cs_ / 2, f.v * ih - cs_ / 2, cs_, cs_, 0, 0, 192, 192);
+  note[0] = `畫面${f.u < .4 ? '左' : f.u > .6 ? '右' : '中'}${f.v < .4 ? '上' : f.v > .6 ? '下' : '間'}，方位 ${Math.round((az + 360) % 360)}°、仰角 ${Math.round(el)}°`; stepUI(1, note); await tick();
+  const eye = S.pos.clone().setY(S.pos.y + EYE), hit = hitFrom(eye, dirOf(az, el), 220);
+  let obj, label;
+  if (hit) {
+    const p = hit.point, d = hit.distance, R = 4 + d * .08, gy = groundAt(p.x, p.z, p.y + .5) ?? S.pos.y, ht = p.y - gy;
+    const idx = []; for (let i = 0; i < VX.length / 3; i++) { const dx = VX[i * 3] - p.x, dz = VX[i * 3 + 2] - p.z; if (dx * dx + dz * dz < R * R && Math.abs(VX[i * 3 + 1] - p.y) < R * 1.5) idx.push(i); }
+    label = ht > 2.5 ? '建築立面' : ht > .6 ? '物件（欄杆、船、招牌、人…）' : '地面或堤岸';
+    obj = { kind: 'model', point: p, dist: d, idx, gy };
+    note[1] = `${label}，距離約 ${Math.round(d)} m，取出 ${idx.length.toLocaleString()} 個點`;
+  } else {
+    label = '模型外的遠方景物'; obj = { kind: 'far', dist: Infinity };
+    note[1] = '這個方向超出基地模型（例如淡江大橋、對岸），先用斜張橋的簡化量體代替';
+  }
+  $('focusCard').style.display = 'flex'; $('focusTxt').innerHTML = `<b>${label}</b>${note[0]}<br>${obj.kind === 'model' ? '距離約 ' + Math.round(obj.dist) + ' m' : '在模型範圍外'}`;
+  S.focus = { az, el, u: f.u, v: f.v, label }; S.obj = obj; stepUI(2, note); await tick();
+  // 切：沿物件最長的方向切成 24 片，量每片的高度
+  const NB = 24; let prof = new Float32Array(NB);
+  if (obj.kind === 'model' && obj.idx.length > 30) {
+    let mx = 0, mz = 0; for (const i of obj.idx) { mx += VX[i * 3]; mz += VX[i * 3 + 2]; } mx /= obj.idx.length; mz /= obj.idx.length;
+    let sxx = 0, szz = 0, sxz = 0; for (const i of obj.idx) { const a = VX[i * 3] - mx, b = VX[i * 3 + 2] - mz; sxx += a * a; szz += b * b; sxz += a * b; }
+    const th = .5 * Math.atan2(2 * sxz, sxx - szz), ax = Math.cos(th), azz = Math.sin(th); let tmin = Infinity, tmax = -Infinity;
+    const T = obj.idx.map(i => { const t = (VX[i * 3] - mx) * ax + (VX[i * 3 + 2] - mz) * azz; tmin = Math.min(tmin, t); tmax = Math.max(tmax, t); return t; });
+    const top = new Float32Array(NB).fill(-1e9), bot = new Float32Array(NB).fill(1e9);
+    obj.idx.forEach((i, k) => { const b = Math.min(NB - 1, Math.floor((T[k] - tmin) / (tmax - tmin + 1e-6) * NB)); top[b] = Math.max(top[b], VX[i * 3 + 1]); bot[b] = Math.min(bot[b], VX[i * 3 + 1]); });
+    for (let b = 0; b < NB; b++) prof[b] = top[b] > -1e8 ? top[b] - obj.gy : 0;
+    obj.len = tmax - tmin;
+  } else { // 斜張橋：一根塔柱、兩側斜張索拉到橋面
+    for (let b = 0; b < NB; b++) { const t = (b + .5) / NB; prof[b] = Math.abs(t - .36) < .03 ? 1 : Math.max(.12, 1 - Math.abs(t - .36) / .45 * .9); }
+    obj.len = 920;
+  }
+  const pm = Math.max(...prof) || 1; prof = prof.map(v => Math.max(0, v / pm));
+  for (let it = 0; it < 2; it++) prof = prof.map((v, i) => (prof[Math.max(0, i - 1)] + 2 * v + prof[Math.min(NB - 1, i + 1)]) / 4);
+  obj.prof = prof; note[2] = `${NB} 片輪廓，物件長約 ${Math.round(obj.len)} m`; stepUI(3, note); await tick();
+  note[3] = '把輪廓拉成 360°，最高的部分對著你拍的方向'; stepUI(4, note); await tick();
+  note[4] = '半徑約 2.2 m，牆高 2.4–4.6 m，屋頂順著輪廓收向中間'; stepUI(5, note); await tick();
+  const targets = findTargets(eye, az); S.targets = targets;
+  note[5] = targets.length ? targets.map(t => `${Math.round((t.az + 360) % 360)}° ${t.what}（${Math.round(t.dist)} m）`).join('、') : '附近找不到明顯的彩色目標，改開在背對你拍的方向';
+  S.room = buildRoom(S.pos, az, prof, targets); stepUI(6, note);
+  $('bEnter').disabled = false;
+}
+
+// 被忽略、但值得看的東西：飽和的暖色、紅色、桃紅色（MIT1003 分析：紅與桃紅最容易被看），要離你拍的方向 40° 以上
+const HUEW = [1.31, 1.04, .76, .69, .69, .76, .78, .75, .97, .94, .95, 1.32];
+function findTargets(eye, famous) {
+  const NB = 72, sc = new Float32Array(NB), px = new Float32Array(NB), py = new Float32Array(NB), pz = new Float32Array(NB);
+  for (let i = 0; i < VX.length / 3; i++) {
+    const dx = VX[i * 3] - eye.x, dz = VX[i * 3 + 2] - eye.z, d = Math.hypot(dx, dz); if (d < 5 || d > 80) continue;
+    const dy = VX[i * 3 + 1] - eye.y; if (dy < -2 || dy > 12) continue;
+    const r = VC[i * 3], g = VC[i * 3 + 1], b = VC[i * 3 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b), s = mx - mn; if (s < .18 || mx < .25) continue;
+    let h = mx === r ? ((g - b) / s + 6) % 6 : mx === g ? (b - r) / s + 2 : (r - g) / s + 4; h *= 60;
+    const a = Math.atan2(dx, -dz) / deg; if (Math.abs(wrap(a - famous)) < 40) continue;
+    const w = s * s * HUEW[Math.floor(h / 30) % 12] / (1 + d / 25), k = ((Math.floor((a + 360) / 5)) % NB);
+    sc[k] += w; px[k] += w * VX[i * 3]; py[k] += w * VX[i * 3 + 1]; pz[k] += w * VX[i * 3 + 2];
+  }
+  const sm = sc.map((v, k) => (sc[(k + NB - 1) % NB] + 2 * v + sc[(k + 1) % NB]) / 4), order = [...sm.keys()].sort((a, b) => sm[b] - sm[a]), out = [];
+  for (const k of order) {
+    if (out.length >= 3 || sm[k] <= 0 || sc[k] <= 0) break;
+    const p = new THREE.Vector3(px[k] / sc[k], py[k] / sc[k], pz[k] / sc[k]), a = Math.atan2(p.x - eye.x, -(p.z - eye.z)) / deg;
+    if (out.some(t => Math.abs(wrap(t.az - a)) < 45)) continue;
+    const d = p.distanceTo(eye), dir = p.clone().sub(eye).normalize(), h = hitFrom(eye, dir, d + 2);
+    if (h && h.distance < d - 3) continue;                       // 被擋住了，看不到
+    const el = Math.asin(dir.y) / deg;
+    out.push({ az: a, el, dist: d, point: p, what: el > 8 ? '高處的彩色招牌' : '路邊的彩色招牌／小店' });
+  }
+  if (!out.length) out.push({ az: famous + 180, el: 0, dist: 20, point: null, what: '背後的方向' });
+  return out;
+}
+
+// ---------- 暗箱幾何 ----------
+function buildRoom(pos, famous, prof, targets) {
+  const SEG = 144, NB = prof.length; let pk = 0; for (let i = 1; i < NB; i++) if (prof[i] > prof[pk]) pk = i;
+  const profAt = th => { let t = (th / 360 + .5 + (pk + .5) / NB - .5) * NB; t = ((t % NB) + NB) % NB; const i = Math.floor(t), fr = t - i; return prof[i] * (1 - fr) + prof[(i + 1) % NB] * fr; };
+  const ring = []; for (let s = 0; s <= SEG; s++) { const th = s / SEG * 360, p = profAt(th), a = famous + th, r = 2.0 + .5 * p, h = 2.4 + 2.2 * p; ring.push({ a, r, h, x: Math.sin(a * deg) * r, z: -Math.cos(a * deg) * r }); }
+  const holes = targets.map(t => { const yc = EYE + 2.1 * Math.tan(Math.max(-12, Math.min(20, t.el)) * deg); return { az: t.az, w: 12, y0: Math.max(.9, yc - .32), y1: Math.min(yc + .32, 2.25) }; });
+  const inHole = a => holes.find(h => Math.abs(wrap(a - h.az)) < h.w / 2);
+  const apexH = Math.max(...ring.map(r => r.h)) + .35;
+  const inner = [], outer = [], edges = [];   // 三角形頂點（相對於站立點）
+  const quad = (arr, a, b, c, d) => arr.push(...a, ...b, ...c, ...a, ...c, ...d);
+  const T = .14;
+  for (let s = 0; s < SEG; s++) {
+    const A = ring[s], B = ring[s + 1], am = (A.a + B.a) / 2, hole = inHole(am);
+    const P = (R, y, k = 1) => [R.x * k, y, R.z * k], ko = r => (r.r + T) / r.r;
+    const bands = hole ? [[0, hole.y0]] : [[0, null]];
+    for (const [y0, y1] of bands) {
+      const ya = y1 ?? A.h, yb = y1 ?? B.h;   // 開口下方到窗台；沒有開口就到牆頂
+      quad(inner, P(A, y0), P(A, ya), P(B, yb), P(B, y0));
+      quad(outer, P(B, y0, ko(B)), P(B, yb, ko(B)), P(A, ya, ko(A)), P(A, y0, ko(A)));
+    }
+    if (hole) { quad(inner, P(A, hole.y1), P(A, A.h), P(B, B.h), P(B, hole.y1)); quad(outer, P(B, hole.y1, ko(B)), P(B, B.h, ko(B)), P(A, A.h, ko(A)), P(A, hole.y1, ko(A))); }
+    inner.push(...P(A, A.h), 0, apexH, 0, ...P(B, B.h)); outer.push(...P(B, B.h, ko(B)), 0, apexH + T, 0, ...P(A, A.h, ko(A)));
+    inner.push(0, .01, 0, ...P(A, .01), ...P(B, .01));
+  }
+  const rAt = a => 2.0 + .5 * profAt(((wrap(a - famous)) + 360) % 360), at = (a, y) => [Math.sin(a * deg) * rAt(a), y, -Math.cos(a * deg) * rAt(a)];
+  for (const h of holes) {   // 開口邊框（橘色細線）
+    const a0 = h.az - h.w / 2, a1 = h.az + h.w / 2;
+    for (const a of [a0, a1]) edges.push(at(a, h.y0), at(a, h.y1));
+    for (const y of [h.y0, h.y1]) for (let a = a0; a < a1 - .01; a += 2) edges.push(at(a, y), at(Math.min(a + 2, a1), y));
+  }
+  const rim = []; for (let s = 0; s < SEG; s++) { const A = ring[s], B = ring[s + 1]; rim.push([A.x, A.h, A.z], [B.x, B.h, B.z], [A.x, .02, A.z], [B.x, .02, B.z]); }
+  for (let s = 0; s < SEG; s += 12) { const A = ring[s]; rim.push([A.x, A.h, A.z], [0, apexH, 0]); }
+  return { rim, pos: pos.clone(), famous, inner: new Float32Array(inner), outer: new Float32Array(outer), edges, holes, maxH: apexH };
+}
+
+// ---------- 4 暗箱 VR ----------
+function cloudAround(c, px) {   // 點雲（固定像素大小），去掉暗箱裡面和太近的點
+  const keep = []; for (let i = 0; i < VX.length / 3; i++) { const dx = VX[i * 3] - c.x, dz = VX[i * 3 + 2] - c.z; if (dx * dx + dz * dz > 9) keep.push(i); }
+  const P = new Float32Array(keep.length * 3), C = new Float32Array(keep.length * 3);
+  keep.forEach((i, k) => { for (let j = 0; j < 3; j++) { P[k * 3 + j] = VX[i * 3 + j]; C[k * 3 + j] = Math.pow(Math.min(1, VC[i * 3 + j] * 1.15), 2.2); } });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+  return new THREE.Points(g, new THREE.PointsMaterial({ size: px, sizeAttenuation: false, vertexColors: true }));
+}
+let R3 = null, scene, cam, roomGrp, pts, loopOn = false, yaw = 0, pitch = 0, useGyro = false, corr = 0;
+const qT = new THREE.Quaternion(), eul = new THREE.Euler(), q1 = new THREE.Quaternion(-Math.sqrt(.5), 0, 0, Math.sqrt(.5)), zee = new THREE.Vector3(0, 0, 1), q0 = new THREE.Quaternion();
+function gyroQuat() { if (!ori || ori.alpha == null) return null; eul.set(ori.beta * deg, ori.alpha * deg, -ori.gamma * deg, 'YXZ'); qT.setFromEuler(eul); qT.multiply(q1); qT.multiply(q0.setFromAxisAngle(zee, -((screen.orientation && screen.orientation.angle) || 0) * deg)); return qT; }
+function roomMeshes(rm) {
+  const g = new THREE.Group();
+  const mk = (arr, col) => { const ge = new THREE.BufferGeometry(); ge.setAttribute('position', new THREE.BufferAttribute(arr, 3)); return new THREE.Mesh(ge, new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1 })); };
+  g.add(mk(rm.inner, '#0c0c0c')); const out = mk(rm.outer, '#ece8e1'); out.name = 'outer'; g.add(out);
+  const le = new THREE.BufferGeometry(); le.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rm.edges.flat()), 3));
+  g.add(new THREE.LineSegments(le, new THREE.LineBasicMaterial({ color: '#ff6a00' })));
+  const re = new THREE.BufferGeometry(); re.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rm.rim.flat()), 3));
+  const rl = new THREE.LineSegments(re, new THREE.LineBasicMaterial({ color: '#4a2200' })); rl.name = 'rim'; g.add(rl);   // 牆頂、牆腳、屋脊的細線，讓你感覺得到空間的形狀
+  g.position.copy(rm.pos); return g;
+}
+function enterVR() {
+  show('s4');
+  if (!R3) {
+    R3 = new THREE.WebGLRenderer({ canvas: $('vr'), antialias: true, preserveDrawingBuffer: true }); R3.setPixelRatio(Math.min(devicePixelRatio, 2));
+    scene = new THREE.Scene(); scene.background = new THREE.Color('#05070a');
+    cam = new THREE.PerspectiveCamera(70, 1, .05, 2000); cam.rotation.order = 'YXZ';
+  }
+  if (pts) scene.remove(pts); pts = cloudAround(S.room.pos, 2.2 * R3.getPixelRatio()); scene.add(pts);   // 外面的漁港：一片發光的點雲
+  if (roomGrp) scene.remove(roomGrp); roomGrp = roomMeshes(S.room); scene.add(roomGrp);
+  cam.position.copy(S.room.pos).add(new THREE.Vector3(0, EYE, 0));
+  yaw = -S.focus.az * deg; pitch = 0; useGyro = false;
+  const gq = gyroQuat(); if (gq) { useGyro = true; const e = new THREE.Euler().setFromQuaternion(gq, 'YXZ'); const want = compass != null ? -(compass + (calSolve(loadCal()).off ?? (S.face - (S.heading ?? S.face)))) * deg : -S.face * deg; corr = want - e.y; }
+  resizeVR(); S.shots = []; $('shotCount').textContent = ''; $('vrHint').textContent = `這個暗箱來自你拍的「${S.focus.label}」。找找看牆上的 ${S.room.holes.length} 個小開口`;
+  if (!loopOn) { loopOn = true; R3.setAnimationLoop(vrLoop); }
+}
+function resizeVR() { const w = innerWidth, h = innerHeight; R3.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+addEventListener('resize', () => R3 && resizeVR());
+let drag = null;
+$('vr').addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; });
+addEventListener('pointermove', e => { if (!drag || $('s4').className !== 'on') return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY };
+  if (useGyro) corr += dx * .005; else { yaw += dx * .005; pitch = Math.max(-1.2, Math.min(1.2, pitch + dy * .005)); } });
+addEventListener('pointerup', () => drag = null);
+const yq = new THREE.Quaternion(), yAx = new THREE.Vector3(0, 1, 0);
+function lookAz() { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); return { az: Math.atan2(f.x, -f.z) / deg, el: Math.asin(Math.max(-1, Math.min(1, f.y))) / deg }; }
+function vrLoop() {
+  if ($('s4').className !== 'on') return;
+  const gq = useGyro && gyroQuat(); if (gq) { yq.setFromAxisAngle(yAx, corr); cam.quaternion.copy(yq).multiply(gq); } else cam.rotation.set(pitch, yaw, 0, 'YXZ');
+  const L = lookAz(); let best = null; for (const h of S.room.holes) { const d = wrap(h.az - L.az); if (!best || Math.abs(d) < Math.abs(best.d)) best = { d, h }; }
+  const on = best && Math.abs(best.d) < 7;
+  $('guide').textContent = !best ? '' : on ? '' : best.d > 0 ? '→' : '←';
+  $('guide').style.left = !best || on ? '50%' : best.d > 0 ? '88%' : '12%';
+  if (on) $('vrHint').textContent = '從開口看出去——按快門，拍下重新聚焦的照片';
+  R3.render(scene, cam);
+}
+$('bEnter').onclick = enterVR;
+$('shut2').onclick = () => {
+  R3.render(scene, cam); const c = document.createElement('canvas'), src = $('vr'); c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0);
+  S.shots.push(c.toDataURL('image/jpeg', .9)); $('shotCount').textContent = `已拍 ${S.shots.length} 張`;
+  const fl = $('s4').animate([{ background: '#fff' }, { background: 'transparent' }], { duration: 200 });
+};
+$('bDone').onclick = () => { if (!S.shots.length) $('shut2').onclick(); results(); };
+
+// ---------- 5 成果：三張照片 ----------
+function perspective() {
+  const W = 1080, H = 1440, cv = document.createElement('canvas'), rr = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); rr.setSize(W, H, false);
+  const sc = new THREE.Scene(); sc.background = new THREE.Color('#0b0d10');
+  sc.add(cloudAround(S.room.pos, 2.4)); const grp = roomMeshes(S.room), out = grp.getObjectByName('outer');
+  out.geometry.computeVertexNormals(); out.material = new THREE.MeshLambertMaterial({ color: '#ff6a00', flatShading: true, side: THREE.DoubleSide });
+  grp.getObjectByName('rim').material.color.set('#111'); sc.add(grp);
+  sc.add(new THREE.HemisphereLight('#ffffff', '#3a2a20', 1.6)); const sun = new THREE.DirectionalLight('#ffffff', 2.2); sun.position.set(30, 60, 20); sc.add(sun);
+  // 從側後方看：看得到朝向你拍的方向那一側最高的輪廓，也看得到開口
+  const c = new THREE.PerspectiveCamera(42, W / H, .1, 2000), side = dirOf(S.focus.az - 120), p = S.room.pos;
+  c.position.set(p.x + side.x * 12, p.y + 10, p.z + side.z * 12); c.lookAt(p.x, p.y + 1.8, p.z); rr.render(sc, c);
+  const url = cv.toDataURL('image/jpeg', .9); rr.dispose(); return url;
+}
+function results() {
+  show('s5');
+  const ph = document.createElement('canvas'), im = S.photo; ph.width = im.naturalWidth || im.width; ph.height = im.naturalHeight || im.height; ph.getContext('2d').drawImage(im, 0, 0);
+  const items = [['原本的視角', `你拍的：${S.focus.label}`, ph.toDataURL('image/jpeg', .9), 'capture-light-1-original.jpg'],
+                 ['重新聚焦的視角', `從暗箱開口看出去：${S.targets.map(t => t.what).join('、')}`, S.shots[S.shots.length - 1], 'capture-light-2-refocus.jpg'],
+                 ['你的暗箱', '從外面看：由你聚焦的物件切開、拉伸、轉向、挖孔而成', perspective(), 'capture-light-3-obscura.jpg']];
+  $('ops').textContent = `切 ${S.obj.prof.length} 片 → 拉成 360° → 轉向 ${Math.round((S.focus.az + 360) % 360)}° → 挖 ${S.room.holes.length} 個開口`;
+  $('cards').innerHTML = items.map(([t, d, src, fn], i) => `<div class="card"><img src="${src}" alt="${t}"><div class="cap"><div><b>${i + 1}. ${t}</b>${d}</div><button data-i="${i}">存檔</button></div></div>`).join('');
+  for (const b of $('cards').querySelectorAll('button')) b.onclick = () => { const it = items[+b.dataset.i], a = document.createElement('a'); a.href = it[2]; a.download = it[3]; a.click(); };
+}
+$('bObj').onclick = () => {
+  const rm = S.room, lines = ['# Capture Light obscura (meters, Y up, origin = standing point)'], arr = [['inner', rm.inner], ['outer', rm.outer]]; let vi = 1;
+  for (const [n, a] of arr) { lines.push('g ' + n); for (let i = 0; i < a.length; i += 3) lines.push(`v ${a[i].toFixed(3)} ${a[i + 1].toFixed(3)} ${a[i + 2].toFixed(3)}`); for (let i = 0; i < a.length / 3; i += 3) lines.push(`f ${vi + i} ${vi + i + 1} ${vi + i + 2}`); vi += a.length / 3; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain' })); a.download = 'capture-light-obscura.obj'; a.click();
+};
+$('bAgain').onclick = () => { S.pos = null; $('bStart').onclick(); };
+window.__S = S; window.__dbg = { setPos, setFace, modelReady, look: (a, p = 0) => { yaw = -a * deg; pitch = p * deg; }, ground: (x, z) => groundAt(x, z), box: () => box };
+}
+</script>
+</body>
+</html>
