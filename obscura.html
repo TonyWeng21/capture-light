@@ -22,24 +22,34 @@ p.sub{color:var(--mute);margin:0 0 12px;font-size:13px}
 </head>
 <body>
 
-<!-- 0 開始 -->
+<!-- 0 開始（和 focus_live.html 的進場畫面相同） -->
 <style>
-#s0{display:none;place-items:center;text-align:center}
-#s0.on{display:grid}
-#s0 .blk{background:var(--or);color:#111;padding:26px 22px 22px;border-radius:4px;width:min(84vw,340px)}
-#s0 h1{margin:0;font-size:clamp(22px,7vw,30px);letter-spacing:.04em;white-space:nowrap}
-#s0 .blk div{font-size:11px;letter-spacing:.3em;margin-top:2px}
-#s0 p{color:var(--mute);font-size:13px;max-width:320px;margin:18px auto}
-#s0 .credit{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));font-size:11px;color:#777}
-#mload{font-size:12px;color:#777;margin-top:10px}
+#s0{display:none;background:#000;color:#fff;min-height:100svh;flex-direction:column;align-items:center;gap:16px;padding:0 26px calc(28px + env(safe-area-inset-bottom))}
+#s0.on{display:flex}
+#s0::before{content:'';flex:1 1 0}
+#s0::after{content:'';flex:1.5 1 0;order:2}
+#s0 h1{color:#fff;font-size:clamp(20px,6.6vw,28px);white-space:nowrap;letter-spacing:3px;margin:0;line-height:1.05;text-align:center;font-weight:800}
+#s0 .sub{color:var(--or);font-size:11px;letter-spacing:4px;margin-top:-4px;font-weight:600}
+#s0 p{color:#eee;font-size:14px;margin:0;line-height:1.6;text-align:center;max-width:330px}
+#s0 #bStart{border-radius:999px;padding:13px 30px;font-size:16px;font-weight:700}
+#mload{font-size:12px;color:#9a9a9a}
+.credit{order:3;text-align:center;font-size:11px;color:#bdbdbd;line-height:1.7;letter-spacing:1px;margin-top:6px}
+.credit i{display:inline-block;width:10px;height:10px;background:var(--or);margin-right:8px;vertical-align:0}
+#intro{position:fixed;inset:0;z-index:50;background:var(--or);clip-path:inset(0 0 0 0 round 0px);display:flex;align-items:center;justify-content:center;pointer-events:none}
+#intro b{color:#111;font-size:clamp(20px,6.6vw,28px);letter-spacing:3px;font-weight:800;transition:opacity .2s,transform .55s cubic-bezier(.86,0,.07,1)}
+#intro.go{transition:clip-path .55s cubic-bezier(.86,0,.07,1)}
+@media (prefers-reduced-motion:reduce){#intro{display:none!important}}
 </style>
-<section id="s0" class="on"><div>
-  <div class="blk"><h1>CAPTURE LIGHT</h1><div>OBSCURA</div></div>
-  <p>拍一張你想拍的照片。App 會找出你聚焦的東西，把它重組成一個包住你的暗箱，再從暗箱的開口帶你看別的方向。</p>
+<div id="intro" style="display:none"><b>CAPTURE LIGHT</b></div>
+<canvas id="introFx" style="position:fixed;inset:0;width:100%;height:100%;z-index:51;pointer-events:none;display:none"></canvas>
+<section id="s0" class="on">
+  <h1>CAPTURE LIGHT</h1>
+  <div class="sub">GUIDED FOCUS</div>
+  <p>拍下一個你想拍的畫面。App 會把你聚焦的東西變成一個包住你的暗箱，再從開口帶你看別的方向。</p>
   <button id="bStart">開始拍攝</button>
   <div id="mload">基地模型準備中…</div>
-  <div class="credit">作者 Tony Weng ・ 淡江大學建築學系 大四設計 2026</div>
-</div></section>
+  <div class="credit"><i></i>作者　Tony Weng<br>淡江大學建築學系　大四設計　2026</div>
+</section>
 
 <!-- 1 拍照 -->
 <style>
@@ -523,6 +533,54 @@ $('bObj').onclick = () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain' })); a.download = 'capture-light-obscura.obj'; a.click();
 };
 $('bAgain').onclick = () => { S.pos = null; $('bStart').onclick(); };
+function introParticles(r) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const cv = $('introFx'), dpr = Math.min(3, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.display = 'block'; const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, DUR = 560;
+  const ease = (t) => t < .5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2;          // 跟橘色縮小的速度一樣
+  const COLS = ['#ff6a00', '#ff8a2a', '#ffb070', '#ffe2c4', '#ffffff'];            // 有亮有暗，疊在橘色上也看得到
+  const P = [], t0 = performance.now(); let burst = false;
+  const spawn = (x, y, n, sp, life, big) => { for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = sp * (.3 + Math.random());
+    P.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: (big ? 2.5 : 1.6) + Math.random() * (big ? 4 : 3), c: COLS[Math.random() * COLS.length | 0], life, max: life }); } };
+  (function tick(now) {
+    const e = now - t0, k = ease(Math.min(1, e / DUR));
+    // 目前橘色的範圍（從整個螢幕縮到按鈕）
+    const L = r.left * k, T = r.top * k, R = W - (W - r.right) * k, B = H - (H - r.bottom) * k;
+    if (e < DUR) for (let i = 0; i < 26; i++) {                     // 邊緣一直剝落出粒子
+      const side = Math.random() * 4 | 0, u = Math.random();
+      const x = side < 2 ? L + (R - L) * u : (side === 2 ? L : R), y = side < 2 ? (side === 0 ? T : B) : T + (B - T) * u;
+      P.push({ x, y, vx: 0, vy: 0, s: 1.6 + Math.random() * 3.6, c: COLS[Math.random() * COLS.length | 0], life: 40 + Math.random() * 30, max: 70, pull: 1 });
+    }
+    if (!burst && e >= DUR) { burst = true; spawn(cx, cy, 90, 11, 26, true); }   // 落地：噴得快、散得快
+    g.clearRect(0, 0, W, H);
+    for (const p of P) {
+      if (p.life <= 0) continue;
+      if (p.pull) {                                                  // 被吸向按鈕，帶一點旋轉
+        const dx = cx - p.x, dy = cy - p.y, d = Math.hypot(dx, dy) + 1;
+        const f = e < DUR ? 2.2 : 6;                                // 縮完以後還沒進去的粒子加速被吸走
+        p.vx = p.vx * .86 + dx / d * f + (-dy / d) * 1.1; p.vy = p.vy * .86 + dy / d * f + (dx / d) * 1.1;
+        if (d < 18 || (e > DUR && d < 40)) p.life = 0;
+      } else { p.vx *= .88; p.vy = p.vy * .88 + .2; }
+      p.x += p.vx; p.y += p.vy; p.life--;
+      g.globalAlpha = Math.min(1, p.life / p.max * 1.6); g.fillStyle = p.c;
+      g.beginPath(); g.arc(p.x, p.y, p.s, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+    if (e < DUR + 520) requestAnimationFrame(tick); else cv.style.display = 'none';
+  })(t0);
+}
+{ // 開場：先整個螢幕橘色，再縮成「開始拍攝」按鈕（和 focus_live.html 相同）
+  const it = $('intro'); if (!matchMedia('(prefers-reduced-motion: reduce)').matches) { it.style.display = 'flex';
+  setTimeout(() => {
+    const r = $('bStart').getBoundingClientRect(), W = innerWidth, H = innerHeight;
+    const t = it.querySelector('b'); t.style.opacity = 0; t.style.transform = `translateY(${r.top + r.height / 2 - H / 2}px) scale(.4)`;
+    it.classList.add('go'); introParticles(r);
+    it.style.clipPath = `inset(${r.top}px ${W - r.right}px ${H - r.bottom}px ${r.left}px round ${r.height / 2}px)`;
+    setTimeout(() => { it.style.display = 'none';
+      $('bStart').animate([{ transform: 'scale(1.14, .86)' }, { transform: 'scale(.94, 1.06)' }, { transform: 'scale(1.02, .98)' }, { transform: 'scale(1)' }], { duration: 420, easing: 'ease-out' }); }, 560);
+  }, 600); }
+}
 window.__S = S; window.__dbg = { setPos, setFace, modelReady, look: (a, p = 0) => { yaw = -a * deg; pitch = p * deg; }, ground: (x, z) => groundAt(x, z), box: () => box };
 }
 </script>
