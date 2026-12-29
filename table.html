@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Capture Light · Obscura Table</title>
+<!-- 網址參數：?p=A 觀測點　&style=geo|con|dot 固定拼貼風格　&guide=0 關掉光圈引導（對照組） -->
+<style>
+:root{--or:#ff6a00;--paper:#f1e7d3;--ink:#f4f1ea;--mute:#a8a49c}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0b0b0b;color:var(--ink);font:15px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
+section{display:none;position:fixed;inset:0;overflow:auto;padding:calc(18px + env(safe-area-inset-top)) 18px calc(22px + env(safe-area-inset-bottom))}
+section.on{display:flex;flex-direction:column;gap:14px;align-items:center}
+section>*{width:100%;max-width:460px}
+h1{font-size:28px;letter-spacing:3px;line-height:1.1;margin:0}h2{font-size:21px;line-height:1.35;margin:0}p{margin:0;color:#d5d1c8}
+button{font:inherit;font-weight:700;color:#111;background:var(--or);border:0;border-radius:999px;min-height:48px;padding:0 24px}
+button.ghost{background:#262523;color:var(--ink)}button:disabled{opacity:.35}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.stage{position:relative;aspect-ratio:1;background:#161616;overflow:hidden;touch-action:none;flex:none}
+.stage canvas{width:100%;height:100%;display:block}
+.shut{width:76px;height:76px;min-height:0;border-radius:50%;padding:0;border:5px solid #fff;flex:none}
+.center{justify-content:center}
+#s0{justify-content:center;gap:20px}
+#s0 .c{font-size:12px;color:var(--mute);margin-top:10px}
+#msg{color:#ffb27a;font-size:13px;min-height:1.5em}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{background:#262523;color:var(--ink);min-height:44px;padding:0 16px;font-weight:500}
+.chips button.on{background:var(--or);color:#111;font-weight:700}
+#s3{padding:0;overflow:hidden;touch-action:none}
+#s3>*{max-width:none}
+#bg,#gl{position:absolute;inset:0;width:100%;height:100%}
+#bg{filter:brightness(.42) saturate(.7)}
+#hint{position:absolute;top:0;left:0;right:0;padding:calc(16px + env(safe-area-inset-top)) 24px 0;text-align:center;font-size:16px;font-weight:600;text-shadow:0 1px 6px #000;pointer-events:none}
+#s3 .bar{position:absolute;left:0;right:0;bottom:0;padding:0 18px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;align-items:center}
+#styles{justify-content:center}#styles button{background:#000a}#styles button.on{background:var(--paper);color:#111}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+figure{margin:0}figure canvas,figure img{width:100%;display:block}figcaption{font-size:13px;color:#d5d1c8;padding:7px 0;display:flex;justify-content:space-between;align-items:center;gap:8px}
+figcaption button{min-height:44px;padding:0 16px;font-size:13px}
+#delta{font-size:19px;font-weight:700;line-height:1.45}
+.bars{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px 10px;font-size:13px;align-items:center}
+.bars i{display:block;height:12px;background:#8d887d}.bars i.b{background:var(--or)}
+</style>
+</head>
+<body>
+<section id="s0" class="on">
+  <h1>CAPTURE LIGHT</h1>
+  <p>先拍下你的第一眼。它會變成一座暗箱，桌面上投影的是你還沒看的港口。</p>
+  <div class="row"><button id="bStart">開始拍攝</button><button id="bFile" class="ghost">用照片試</button></div>
+  <input id="file" type="file" accept="image/*" hidden>
+  <div id="msg" role="status"></div>
+  <p class="c">作者 Tony Weng　淡江大學建築學系　大四設計 2026</p>
+</section>
+
+<section id="s1">
+  <h2>你第一眼想拍什麼？</h2>
+  <div class="stage"><canvas id="view" width="720" height="720"></canvas></div>
+  <div class="row center"><button class="shut" id="shot1" aria-label="拍第一張"></button></div>
+  <p id="s1tip"></p>
+</section>
+
+<section id="s2">
+  <h2 id="tagQ"></h2>
+  <div class="stage"><canvas id="focusV" width="720" height="720"></canvas></div>
+  <p>圓圈是程式判斷的焦點，點一下畫面可以改位置。</p>
+  <div class="chips" id="tags"></div>
+  <button id="bNext" disabled></button>
+</section>
+
+<section id="s3">
+  <canvas id="bg"></canvas><canvas id="gl"></canvas>
+  <div id="hint" role="status"></div>
+  <div class="bar"><div class="chips" id="styles"></div><button class="shut" id="shot2" aria-label="拍第二張"></button></div>
+</section>
+
+<section id="s5">
+  <h2>第一眼，和暗箱裡的第二眼</h2>
+  <div class="pair"><figure><canvas id="r1" width="720" height="720"></canvas><figcaption><span id="c1"></span></figcaption></figure><figure><canvas id="r2" width="720" height="720"></canvas><figcaption><span id="c2"></span></figcaption></figure></div>
+  <div id="delta"></div>
+  <figure><img id="r3" alt="第二張照片的拼貼"><figcaption>桌面上的拼貼<button data-s="collage" class="ghost">存圖</button></figcaption></figure>
+  <figure><img id="r4" alt="用第一張照片生成的暗箱"><figcaption>你的暗箱<button data-s="obscura" class="ghost">存圖</button></figcaption></figure>
+  <div class="row"><button data-s="data1" class="ghost">存第一張</button><button data-s="data2" class="ghost">存第二張</button></div>
+  <h2 id="allT"></h2>
+  <div class="bars" id="bars"></div>
+  <div class="row"><button id="bAgain">再看一次</button><button id="bJson" class="ghost">匯出紀錄</button></div>
+</section>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+const $ = id => document.getElementById(id), QS = new URLSearchParams(location.search);
+const deg = Math.PI / 180, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => ((a % 360) + 540) % 360 - 180, sstep = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const mk = (w, h = w) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+// =============== 可以自己調的參數 ===============
+const TAGS = ['大橋', '夕陽天空', '漁船', '人', '建築招牌', '水面', '其他'];
+const PRINT = { paper: '#f1e7d3', black: '#161616', red: '#d8321f', yellow: '#f0b323', blue: '#1f4e9e', mist: '#9fb6bd', sand: '#c79f74' };   // 印刷色票
+const K = 6;                    // 一張照片拆成幾種顏色
+const RIBS = 56;                // 暗箱有幾片肋板（＝把第一張照片切成幾條）
+const CLOSE = 10, OPEN = 38;    // 光圈：離第一眼 10° 以內縮到最小，38° 以外全開
+const IRIS_MIN = .3;
+const GUIDE = QS.get('guide') !== '0', POINT = QS.get('p') || 'A';
+let style = ['geo', 'con', 'dot'].includes(QS.get('style')) ? QS.get('style') : 'geo';
+
+// =============== 畫面來源：相機，或一張照片（拖曳＝轉頭） ===============
+const SRC = { v: null, im: null, x: .5, y: .5, z: .62 }; let ori = null, compass = null;
+const video = document.createElement('video'); video.playsInline = true; video.muted = true; video.autoplay = true; video.setAttribute('playsinline', '');
+const srcSize = () => SRC.im ? [SRC.im.naturalWidth, SRC.im.naturalHeight] : [video.videoWidth, video.videoHeight];
+function cropBox() { const [w, h] = srcSize(), s = Math.min(w, h) * (SRC.im ? SRC.z : 1); return [clamp(SRC.x * w - s / 2, 0, w - s), clamp(SRC.y * h - s / 2, 0, h - s), s]; }
+function frameTo(g, S) { const [w] = srcSize(); if (!w) return false; const [x, y, s] = cropBox(); g.drawImage(SRC.im || video, x, y, s, s, 0, 0, S, S); return true; }
+function frameBg(c) { const [w, h] = srcSize(); if (!w) return; const [x, y, s] = cropBox(), r = c.height / c.width; let H = Math.min(h, s * 1.35), W = H / r; if (W > w) { W = w; H = W * r; }
+  c.getContext('2d').drawImage(SRC.im || video, clamp(x + s / 2 - W / 2, 0, w - W), clamp(y + s / 2 - H / 2, 0, h - H), W, H, 0, 0, c.width, c.height); }
+const eul = new THREE.Euler(), qq = new THREE.Quaternion(), q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), fw = new THREE.Vector3();
+function look() {                                   // 目前鏡頭方向（方位、仰角，度）
+  if (SRC.im) { const [w, h] = srcSize(), [x, y, s] = cropBox(); return { az: (x + s / 2 - w / 2) / s * 55, el: -(y + s / 2 - h / 2) / s * 55 }; }
+  if (!ori || ori.alpha == null) return { az: 0, el: 0, none: true };
+  eul.set(ori.beta * deg, ori.alpha * deg, -ori.gamma * deg, 'YXZ'); qq.setFromEuler(eul).multiply(q1); fw.set(0, 0, -1).applyQuaternion(qq);
+  return { az: Math.atan2(fw.x, -fw.z) / deg, el: Math.asin(clamp(fw.y, -1, 1)) / deg };
+}
+const angle = (a, b) => { const c = Math.sin(a.el * deg) * Math.sin(b.el * deg) + Math.cos(a.el * deg) * Math.cos(b.el * deg) * Math.cos((a.az - b.az) * deg); return Math.acos(clamp(c, -1, 1)) / deg; };
+function onOri(e) { ori = e; if (e.webkitCompassHeading != null) compass = e.webkitCompassHeading; else if (e.absolute && e.alpha != null) compass = (360 - e.alpha) % 360; }
+async function openCam() {
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  addEventListener('deviceorientation', onOri);
+  video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
+  await video.play().catch(() => {});
+}
+for (const el of [$('view'), $('gl')]) { let d = null;
+  el.addEventListener('pointerdown', e => { d = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => { if (!d || !SRC.im) return; const [w, h] = srcSize(), [, , s] = cropBox(), k = s / el.clientWidth;
+    SRC.x = clamp(SRC.x - (e.clientX - d[0]) * k / w, s / 2 / w, 1 - s / 2 / w); SRC.y = clamp(SRC.y - (e.clientY - d[1]) * k / h, s / 2 / h, 1 - s / 2 / h); d = [e.clientX, e.clientY]; });
+  el.addEventListener('pointerup', () => d = null); el.addEventListener('pointercancel', () => d = null); }
+
+// =============== 聚焦判斷（和 obscura.html 同一套線索與權重） ===============
+function boxBlur(src, w, h, r) {
+  const out = new Float32Array(src.length), tmp = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < w) { s += src[y * w + xx]; n++; } } tmp[y * w + x] = s / n; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < h) { s += tmp[yy * w + x]; n++; } } out[y * w + x] = s / n; }
+  return out;
+}
+function norm(a) { let mn = Infinity, mx = -Infinity; for (const v of a) { if (v < mn) mn = v; if (v > mx) mx = v; } const o = new Float32Array(a.length), r = mx - mn || 1; for (let i = 0; i < a.length; i++) o[i] = (a[i] - mn) / r; return o; }
+function cs(ch, w, h) { const o = new Float32Array(ch.length); for (const [c, s] of [[1, 6], [2, 12], [3, 18]]) { const a = boxBlur(ch, w, h, c), b = boxBlur(ch, w, h, s); for (let i = 0; i < o.length; i++) o[i] += Math.abs(a[i] - b[i]); } return o; }
+function colorCue(px, w, h) {
+  const n = w * h, a = new Float32Array(n), bb = new Float32Array(n), q = new Int32Array(n), cnt = new Float32Array(144);
+  const lin = v => v > .04045 ? ((v + .055) / 1.055) ** 2.4 : v / 12.92, f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, g = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255, R = lin(r), G = lin(g), B = lin(b);
+    const fx = f((.4124 * R + .3576 * G + .1805 * B) / .9505), fy = f(.2126 * R + .7152 * G + .0722 * B), fz = f((.0193 * R + .1192 * G + .9505 * B) / 1.089);
+    a[i] = 500 * (fx - fy); bb[i] = 200 * (fy - fz);
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    let hu = d === 0 ? 0 : mx === r ? (((g - b) / d) % 6 + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hu *= 60;
+    const sv = mx > 0 ? d / mx : 0;
+    q[i] = (Math.floor(hu / 30 + 1e-6) % 12) * 12 + Math.min(3, (sv * 4 + 1e-6) | 0) * 3 + Math.min(2, (mx * 3 + 1e-6) | 0); cnt[q[i]]++;
+  }
+  const rare = new Float32Array(n); for (let i = 0; i < n; i++) rare[i] = -Math.log(cnt[q[i]] / n + 1e-4);
+  const ca = norm(cs(a, w, h)), cb = norm(cs(bb, w, h)), s = new Float32Array(n); for (let i = 0; i < n; i++) s[i] = ca[i] + cb[i];
+  const lab = norm(s), rr = norm(rare), o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = lab[i] + .5 * rr[i];
+  return o;
+}
+function centerCue(w, h) { const o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const dx = ((x + .5) / w - .5) / .25, dy = ((y + .5) / h - .5) / .25; o[y * w + x] = Math.exp(-(dx * dx + dy * dy)); } return o; }
+function cueMapsFrom(src, sx, sy, sw, sh, w, h, pano) {
+  const n = w * h, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), S = new Float32Array(n), valid = new Uint8Array(n);
+  const R_ = new Float32Array(n), G_ = new Float32Array(n), B_ = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
+    R_[i] = r; G_[i] = gg; B_[i] = b; L[i] = (r + gg + b) / 3; A[i] = r - gg; B[i] = b - (r + gg) / 2; S[i] = Math.max(r, gg, b) - Math.min(r, gg, b);
+    valid[i] = r + gg + b > .02 ? 1 : 0;       // 全黑＝沒拍到的地方
+  }
+  const sorted = Float32Array.from(L).sort(), med = sorted[n >> 1];
+  const csL = norm(cs(L, w, h)), color = colorCue(px, w, h);
+  const mr = boxBlur(R_, w, h, 30), mg = boxBlur(G_, w, h, 30), mb = boxBlur(B_, w, h, 30);   // 主體：和周圍大範圍的顏色差
+  const light = new Float32Array(n), subject = new Float32Array(n), line = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    light[i] = csL[i] + .4 * Math.abs(L[i] - med);
+    subject[i] = Math.hypot(R_[i] - mr[i], G_[i] - mg[i], B_[i] - mb[i]);
+  }
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; line[i] = Math.hypot(L[i + 1] - L[i - 1], L[i + w] - L[i - w]); }
+  const F = { light: norm(boxBlur(light, w, h, 2)), color: norm(boxBlur(color, w, h, 2)), subject: norm(boxBlur(subject, w, h, 2)), line: norm(boxBlur(line, w, h, 3)), center: pano ? null : centerCue(w, h) };
+  return { w, h, F, valid, R: R_, G: G_, B: B_, sx, sy, sw, sh };
+}
+
+const W8 = { color: .8, line: 1.0, center: 1.1 }, SMOOTH = 8, FEAT = 133;
+function focusPoint(img) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, k = FEAT / Math.max(iw, ih);
+  const w = Math.max(8, Math.round(iw * k)), h = Math.max(8, Math.round(ih * k));
+  const m = cueMapsFrom(img, 0, 0, iw, ih, w, h), n = w * h, ws = W8.color + W8.line + W8.center;
+  let sal = new Float32Array(n);
+  for (let i = 0; i < n; i++) sal[i] = (W8.color * m.F.color[i] + W8.line * m.F.line[i] + W8.center * m.F.center[i]) / ws;
+  sal = norm(boxBlur(sal, w, h, SMOOTH)); let bi = 0; for (let i = 1; i < n; i++) if (sal[i] > sal[bi]) bi = i;
+  return { u: (bi % w + .5) / w, v: ((bi / w | 0) + .5) / h };
+}
+
+// =============== 拆解一：顏色（Lab 空間 K-means） ===============
+const lin = v => v > .04045 ? ((v + .055) / 1.055) ** 2.4 : v / 12.92, fL = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+const LUT = Float32Array.from({ length: 256 }, (_, i) => lin(i / 255));
+function lab(r, g, b) { const R = LUT[r], G = LUT[g], B = LUT[b], x = fL((.4124 * R + .3576 * G + .1805 * B) / .9505), y = fL(.2126 * R + .7152 * G + .0722 * B), z = fL((.0193 * R + .1192 * G + .9505 * B) / 1.089); return [116 * y - 16, 500 * (x - y), 200 * (y - z)]; }
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const PK = Object.keys(PRINT), PRGB = Object.fromEntries(PK.map(k => [k, hex(PRINT[k])])), PLAB = PK.map(k => lab(...PRGB[k]));
+const D2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+function quantise(c, N, prev, iters) {
+  const px = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, N, N).data, n = N * N, L = new Float32Array(n * 3), lb = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { const q = lab(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]); L[i * 3] = q[0]; L[i * 3 + 1] = q[1] * 1.6; L[i * 3 + 2] = q[2] * 1.6; }   // 彩度加權：小面積的鮮豔色也分得出來
+  const at = i => [L[i * 3], L[i * 3 + 1], L[i * 3 + 2]]; let C = prev && prev.map(a => a.slice());
+  if (!C) { C = [at((N / 2 | 0) * N + (N / 2 | 0))]; while (C.length < K) { let bi = 0, bd = -1; for (let i = 0; i < n; i += 7) { const q = at(i); let d = Infinity; for (const k of C) d = Math.min(d, D2(q, k)); if (d > bd) { bd = d; bi = i; } } C.push(at(bi)); } }
+  let cnt, rgb;
+  for (let t = 0; t < iters; t++) {
+    const s = new Float64Array(K * 3); cnt = new Uint32Array(K); rgb = new Float64Array(K * 3);
+    for (let i = 0; i < n; i++) { let b = 0, bd = Infinity; for (let k = 0; k < K; k++) { const a = L[i * 3] - C[k][0], e = L[i * 3 + 1] - C[k][1], f = L[i * 3 + 2] - C[k][2], d = a * a + e * e + f * f; if (d < bd) { bd = d; b = k; } }
+      lb[i] = b; cnt[b]++; for (let j = 0; j < 3; j++) { s[b * 3 + j] += L[i * 3 + j]; rgb[b * 3 + j] += px[i * 4 + j]; } }
+    for (let k = 0; k < K; k++) if (cnt[k]) C[k] = [s[k * 3] / cnt[k], s[k * 3 + 1] / cnt[k], s[k * 3 + 2] / cnt[k]];
+  }
+  let a = lb;                                       // 多數決濾波：去掉雜點
+  for (let p = 0; p < 2; p++) { const o = a.slice(), h = new Uint8Array(K); for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) { h.fill(0); let b = a[y * N + x]; h[b]++; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const v = a[(y + j) * N + x + i]; if (++h[v] > h[b]) b = v; } o[y * N + x] = b; } a = o; }
+  return { N, lb: a, C, px, share: Array.from(cnt, v => v / n), rgb: C.map((_, k) => cnt[k] ? [0, 1, 2].map(j => Math.round(rgb[k * 3 + j] / cnt[k])) : [0, 0, 0]) };
+}
+function toPrint(Q, old) {                          // 真實顏色 → 印刷色票，每種顏色分到不同的色票
+  if (old && Q.C.every((c, k) => D2(c, old.C[k]) < 300)) return old;
+  const pairs = []; Q.C.forEach((c, k) => PLAB.forEach((p, j) => { const sat = 1.5; pairs.push([Math.sqrt((c[0] - p[0]) ** 2 + (c[1] / 1.6 * sat - p[1]) ** 2 + (c[2] / 1.6 * sat - p[2]) ** 2) * (.4 + Q.share[k]), k, j]); }));
+  pairs.sort((a, b) => a[0] - b[0]); const m = [], uk = new Set(), uj = new Set();
+  for (const [, k, j] of pairs) if (!uk.has(k) && !uj.has(j)) { m[k] = PK[j]; uk.add(k); uj.add(j); }
+  return { C: Q.C.map(c => c.slice()), m };
+}
+
+// =============== 拆解二：幾何（色塊 → 折線多邊形／圓／長條／三角／方塊） ===============
+function outline(id, me, N) {                       // 色塊的外輪廓（沿著像素邊走一圈）
+  const nx = new Map(), In = (x, y) => x >= 0 && y >= 0 && x < N && y < N && id[y * N + x] === me, M = N + 1, add = (a, b) => { const l = nx.get(a); l ? l.push(b) : nx.set(a, [b]); };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (In(x, y)) { const a = y * M + x; if (!In(x, y - 1)) add(a, a + 1); if (!In(x + 1, y)) add(a + 1, a + 1 + M); if (!In(x, y + 1)) add(a + 1 + M, a + M); if (!In(x - 1, y)) add(a + M, a); }
+  let best = [];
+  for (const [s, l] of nx) while (l.length) { const loop = [s]; let c = l.pop(), g = 0; while (c !== s && g++ < 1e5) { loop.push(c); const q = nx.get(c); if (!q || !q.length) break; c = q.pop(); } if (loop.length > best.length) best = loop; }
+  return best.map(a => [a % M, a / M | 0]);
+}
+function simplify(P, eps) {
+  if (P.length < 6) return P; const dist = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); return l ? Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / l : Math.hypot(p[0] - a[0], p[1] - a[1]); };
+  const run = (i, j) => { let m = 0, k = -1; for (let t = i + 1; t < j; t++) { const d = dist(P[t], P[i], P[j]); if (d > m) { m = d; k = t; } } return m > eps ? [...run(i, k), ...run(k, j)] : [P[i]]; };
+  let f = 0, m = 0; P.forEach((p, i) => { const d = Math.hypot(p[0] - P[0][0], p[1] - P[0][1]); if (d > m) { m = d; f = i; } });
+  const L = P.length; P = [...P, P[0]]; return [...run(0, f), ...run(f, L)];
+}
+function blobs(Q) {
+  const { N, lb } = Q, id = new Int32Array(N * N).fill(-1), out = [], st = [];
+  for (let s = 0; s < N * N; s++) { if (id[s] >= 0) continue; const me = out.length, k = lb[s]; let n = 0, sx = 0, sy = 0, xx = 0, yy = 0, xy = 0; const pts = []; st.push(s); id[s] = me;
+    while (st.length) { const i = st.pop(), x = i % N, y = i / N | 0; n++; sx += x; sy += y; xx += x * x; yy += y * y; xy += x * y; pts.push(i);
+      if (x && id[i - 1] < 0 && lb[i - 1] === k) { id[i - 1] = me; st.push(i - 1); } if (x < N - 1 && id[i + 1] < 0 && lb[i + 1] === k) { id[i + 1] = me; st.push(i + 1); }
+      if (y && id[i - N] < 0 && lb[i - N] === k) { id[i - N] = me; st.push(i - N); } if (y < N - 1 && id[i + N] < 0 && lb[i + N] === k) { id[i + N] = me; st.push(i + N); } }
+    const b = { me, k, n: n / (N * N) }; out.push(b); if (b.n < .0018) continue;
+    const cx = sx / n, cy = sy / n, A = xx / n - cx * cx, B = yy / n - cy * cy, H = xy / n - cx * cy, r = Math.hypot((A - B) / 2, H), l1 = (A + B) / 2 + r + .08, l2 = Math.max((A + B) / 2 - r, 0) + .08, th = .5 * Math.atan2(2 * H, A - B);
+    let sk = 0; for (const i of pts) sk += ((i % N - cx) * Math.cos(th) + ((i / N | 0) - cy) * Math.sin(th)) ** 3; sk = sk / n / l1 ** 1.5;
+    Object.assign(b, { cx: (cx + .5) / N, cy: (cy + .5) / N, a: Math.sqrt(3 * l1) / N, b: Math.sqrt(3 * l2) / N, th, sk, solid: n / (4 * Math.PI * Math.sqrt(l1 * l2)), ok: 1 });
+  }
+  return { id, list: out.filter(b => b.ok).sort((a, b) => b.n - a.n).slice(0, 46) };
+}
+const rectP = (x, y, a, b, t) => { const c = Math.cos(t), s = Math.sin(t); return [[-a, -b], [a, -b], [a, b], [-a, b]].map(([u, v]) => [x + u * c - v * s, y + u * s + v * c]); };
+const circP = (x, y, r, n = 40, a0 = 0, a1 = Math.PI * 2) => Array.from({ length: n }, (_, i) => { const t = a0 + (a1 - a0) * i / (a1 - a0 > 6.2 ? n : n - 1); return [x + r * Math.cos(t), y + r * Math.sin(t)]; });
+const triP = (x, y, a, b, t, d) => { const c = Math.cos(t), s = Math.sin(t); return [[1.25 * a * d, 0], [-a * d, b * 1.25], [-a * d, -b * 1.25]].map(([u, v]) => [x + u * c - v * s, y + u * s + v * c]); };
+function primitive(b) {                             // 用慣性矩決定像哪一種基本形
+  const snap = Math.round(b.th / (Math.PI / 12)) * (Math.PI / 12), e = b.a / b.b;
+  if (e > 2.8) return Math.abs(b.sk) > .28 ? triP(b.cx, b.cy, b.a, b.b, snap, Math.sign(b.sk)) : rectP(b.cx, b.cy, b.a, Math.max(b.b, .006), snap);
+  if (e < 1.45 && b.solid > .8) return circP(b.cx, b.cy, Math.sqrt(b.n / Math.PI));
+  if (Math.abs(b.sk) > .3) return triP(b.cx, b.cy, b.a, b.b, snap, Math.sign(b.sk));
+  if (b.solid < .72) { const t = snap + Math.PI / 2; return circP(b.cx, b.cy, b.a, 24, t, t + Math.PI); }
+  return rectP(b.cx, b.cy, b.a, b.b, snap);
+}
+const ringTris = (x, y, r0, r1) => Array.from({ length: 28 }, (_, i) => { const a = i / 28 * Math.PI * 2, b = (i + 1) / 28 * Math.PI * 2, q = (r, t) => [x + r * Math.cos(t), y + r * Math.sin(t)]; return [q(r0, a), q(r1, a), q(r1, b), q(r0, b)]; });
+
+// 兩種拼貼：輸出一串「紙片」{P 多邊形, c 顏色, h 高度, ph 是否貼照片碎片, U 照片座標}
+function piecesGeo(Q, map, f) {                     // 幾何：大色塊保留折線輪廓，小色塊換成基本形
+  const { id, list } = blobs(Q), out = []; let h = .012;
+  for (const b of list) { const P = b.n > .035 ? simplify(outline(id, b.me, Q.N), Q.N * .032).map(p => [p[0] / Q.N, p[1] / Q.N]) : primitive(b); if (P.length < 3) continue; out.push({ P, c: PRGB[map.m[b.k]], h }); h += b.n > .035 ? .02 : .006; }
+  for (const P of ringTris(f.u, f.v, .068, .082)) out.push({ P, c: PRGB.black, h: h + .05 });
+  return { base: PRGB[map.m[list[0].k]], out };
+}
+function piecesCon(Q, map, f) {                     // 構成：整體轉斜角，只用紙／黑／紅，中間貼照片碎片
+  const { id, list } = blobs(Q), T = -.36, c = Math.cos(T), s = Math.sin(T), turn = P => P.map(([x, y]) => { const u = (x - .5) * 1.12, v = (y - .5) * 1.12; return [.5 + u * c - v * s, .5 + u * s + v * c]; });
+  const out = []; let h = .012, big = 0, ph = 0;
+  for (const b of list) {
+    const e = b.a / b.b;
+    if (b.n > .05) { const P = simplify(outline(id, b.me, Q.N), Q.N * .05).map(p => [p[0] / Q.N, p[1] / Q.N]); if (P.length < 3) continue; const L = Q.C[b.k][0]; if (big++) out.push({ P: turn(P), c: L < 45 ? PRGB.black : big === 2 ? PRGB.red : PRGB.mist, h: h += .02, U: P, ph: big > 2 ? 1 : 0 }); }
+    else if (e > 3) out.push({ P: turn(rectP(b.cx, b.cy, b.a * 1.7, Math.max(b.b, .007), Math.round(b.th / (Math.PI / 4)) * Math.PI / 4)), c: out.length % 3 ? PRGB.black : PRGB.red, h: h += .012 });
+    else if (b.n > .006 && ph < 5) { ph++; const P = rectP(b.cx, b.cy, clamp(b.a * 1.4, .05, .2), clamp(b.b * 1.4, .04, .2), 0); out.push({ P: turn(P), U: P, c: PRGB.black, ph: 1, h: h += .02 }); }
+  }
+  const F = turn([[f.u, f.v]])[0];
+  const Pf = circP(f.u, f.v, .15), Pt = Pf.map(([x, y]) => [F[0] + (x - f.u) * 1.15, F[1] + (y - f.v) * 1.15]);
+  out.push({ P: [[F[0], F[1]], [-.1, .98], [.16, 1.12]], c: PRGB.red, h: h += .03 }, { P: circP(...F, .195), c: PRGB.red, h: h += .02 }, { P: Pt, U: Pf, c: PRGB.black, ph: 1, h: h + .03 });
+  return { base: PRGB.paper, out };
+}
+
+// =============== 立體的部分：圓桌、紙片、粒子、肋板、鏡頭 ===============
+const R = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, alpha: true, preserveDrawingBuffer: true }); R.setClearColor(0, 0);
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(46, 1, .05, 60), table = new THREE.Group(), drum = new THREE.Group(), optics = new THREE.Group(); scene.add(table, drum, optics);
+scene.add(new THREE.HemisphereLight('#fff', '#98806a', 2.6)); { const s = new THREE.DirectionalLight('#fff', 1.7); s.position.set(-2, 5, 2); scene.add(s); }
+const U = { iris: { value: 1 }, view: { value: 0 }, grow: { value: 1 }, tex: { value: null } };
+const texC = mk(512), tex = new THREE.CanvasTexture(texC); U.tex.value = tex; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;
+const paperMat = new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
+  vertexShader: `attribute vec3 col; attribute vec4 ex; varying vec3 c; varying vec4 e; varying vec2 q; void main(){ c = col; e = ex; q = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform float iris; uniform sampler2D tex; varying vec3 c; varying vec4 e; varying vec2 q;
+  void main(){ if (length(q) > iris) discard; vec3 o = c;
+    if (e.z > 0.5) { float l = dot(texture2D(tex, vec2(e.x, 1.0 - e.y)).rgb, vec3(.3, .59, .11)); vec2 g = mat2(.707, -.707, .707, .707) * e.xy * 88.0; float d = length(fract(g) - .5); float k = smoothstep(-.06, .06, d - sqrt(clamp(1.12 - l * 1.25, 0.0, 1.0)) * .68); o = mix(vec3(.086), vec3(.945, .906, .827), k); }
+    gl_FragColor = vec4(o * e.w, 1.0); }` });
+const paper = new THREE.Mesh(new THREE.BufferGeometry(), paperMat); paper.frustumCulled = false; table.add(paper);
+const flat = c => new THREE.MeshLambertMaterial({ color: c });
+const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, .07, 96), [flat('#191919'), new THREE.MeshBasicMaterial({ color: '#0f0f0f' }), flat('#191919')]); disc.position.y = -.04; table.add(disc);
+const leg = new THREE.Mesh(new THREE.CylinderGeometry(.13, .3, .7, 32), flat('#191919')); leg.position.y = -.42; table.add(leg);
+function setPieces({ base, out }) {
+  const pos = [], col = [], ex = [], tri = (a, b, c, C, s, ph) => { for (const p of [a, b, c]) { pos.push(p[0], p[1], p[2]); col.push(C[0] / 255, C[1] / 255, C[2] / 255); ex.push(p[3] || 0, p[4] || 0, ph || 0, s); } };
+  for (const o of [{ P: circP(.5, .5, .5, 72), c: base, h: .006 }, ...out]) {
+    const V = o.P.map(p => new THREE.Vector2(p[0], p[1])); let F; try { F = THREE.ShapeUtils.triangulateShape(V, []); } catch (e) { continue; }
+    const w = (i, h) => [(o.P[i][0] - .5) * 2, h, (o.P[i][1] - .5) * 2, o.U ? o.U[i][0] : 0, o.U ? o.U[i][1] : 0];
+    for (const [a, b, c] of F) tri(w(a, o.h), w(b, o.h), w(c, o.h), o.c, 1, o.ph);
+    for (let i = 0, n = o.P.length; i < n; i++) { const j = (i + 1) % n, lo = Math.max(0, o.h - .03); tri(w(i, o.h), w(j, o.h), w(j, lo), o.c, .62, 0); tri(w(i, o.h), w(j, lo), w(i, lo), o.c, .62, 0); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('col', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('ex', new THREE.Float32BufferAttribute(ex, 4));
+  paper.geometry.dispose(); paper.geometry = g;
+}
+const GD = 60, cells = []; for (let j = 0; j < GD; j++) for (let i = 0; i < GD; i++) { const x = ((i + (j % 2 ? .75 : .25)) / GD - .5) * 2, z = ((j + .5) / GD - .5) * 2; if (Math.hypot(x, z) < .985) cells.push({ x, z, r: 0, h: 0, tr: 0, th: 0, c: new THREE.Color(), tc: new THREE.Color() }); }
+const dots = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 10), flat('#fff'), cells.length); dots.frustumCulled = false; table.add(dots); const m4 = new THREE.Matrix4();
+function setDots(Q, f) {                            // 粒子：越暗的點越大，越靠近焦點的點越高
+  const { N, px } = Q; for (const p of cells) { const u = (p.x + 1) / 2, v = (p.z + 1) / 2, i = ((clamp(v * N | 0, 0, N - 1)) * N + clamp(u * N | 0, 0, N - 1)) * 4, r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255, l = .3 * r + .59 * g + .11 * b, s = 1.7;
+    const up = v => clamp(.2 + .85 * (l + (v - l) * s), 0, 1); p.tc.setRGB(up(r), up(g), up(b), THREE.SRGBColorSpace);
+    const d = Math.hypot(u - f.u, v - f.v); p.tr = (.35 + .65 * Math.abs(l - .55) * 1.8) / GD; p.th = .02 + .34 * Math.exp(-d * d / .018) + .16 * (1 - l); }
+}
+function stepDots(k) { cells.forEach((p, i) => { p.r += (p.tr - p.r) * k; p.h += (p.th - p.h) * k; p.c.lerp(p.tc, k); const on = Math.hypot(p.x, p.z) < U.iris.value ? 1 : 0, r = Math.max(p.r * on, 1e-5); m4.makeScale(r, Math.max(p.h * on, 1e-5), r).setPosition(p.x, p.h * on / 2, p.z); dots.setMatrixAt(i, m4); dots.setColorAt(i, p.c); }); dots.instanceMatrix.needsUpdate = true; dots.instanceColor.needsUpdate = true; }
+
+// 暗箱本體：第一張照片切成 56 條，每一條立起來變成一片肋板，圍成一圈
+const ribMat = new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
+  vertexShader: `attribute vec3 col; attribute vec2 an; uniform float view, grow; varying vec3 c; void main(){ c = col; float d = abs(mod(an.x - view + 9.42478, 6.28318) - 3.14159); float k = mix(.05, 1.0, smoothstep(1.15, 1.9, d)); float g = clamp(grow * 2.2 - an.y * 1.2, 0.0, 1.0); g = 1.0 - pow(1.0 - g, 3.0); vec3 p = position; p.y = -.75 + (p.y + .75) * k * g; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
+  fragmentShader: `varying vec3 c; void main(){ gl_FragColor = vec4(c, 1.0); }` });
+let ribs = null;
+function buildDrum(Q, map, f) {
+  const { N, lb, px } = Q, pos = [], col = [], an = []; if (ribs) { drum.remove(ribs); ribs.geometry.dispose(); }
+  const lum = (x, y) => { const i = (y * N + x) * 4; return .3 * px[i] + .59 * px[i + 1] + .11 * px[i + 2]; };
+  const sky = []; for (let i = 0; i < RIBS; i++) { const x = Math.min(N - 1, (i + .5) / RIBS * N | 0); let bv = 0, by = N / 2; for (let y = 4; y < N - 4; y++) { const d = Math.abs(lum(x, y - 3) - lum(x, y + 3)); if (d > bv) { bv = d; by = y; } } sky.push(1 - by / N); }
+  const quad = (a, b, c, d, C, s, A) => { for (const p of [a, b, c, a, c, d]) { pos.push(...p); col.push(C[0] / 255 * s, C[1] / 255 * s, C[2] / 255 * s); an.push(...A); } };
+  for (let i = 0; i < RIBS; i++) {
+    const u = (i + .5) / RIBS, a = (u - f.u) * Math.PI * 2, x = Math.min(N - 1, u * N | 0), H = 1.0 + 1.15 * (sky[Math.max(0, i - 1)] + sky[i] + sky[Math.min(RIBS - 1, i + 1)]) / 3;   // 照片的焦點那一條，正對第一眼的方向
+    const run = []; for (let y = N - 1; y >= 0; y--) { const k = lb[y * N + x], l = run[run.length - 1]; if (l && l.k === k) l.n++; else run.push({ k, n: 1 }); }
+    const seg = []; for (const r of run) { const l = seg[seg.length - 1]; if (l && (r.n < N * .045 || l.k === r.k)) l.n += r.n; else seg.push({ ...r }); }
+    let y0 = -.75; const isF = Math.abs(u - f.u) < 1.5 / RIBS, A = [a, Math.abs(((u - f.u + 1.5) % 1) - .5) * 2], th = .03;
+    const P = (r, t, y) => { const s = Math.sin(a), c = -Math.cos(a), lean = 1 + .07 * Math.sin((y + .75) * 1.5); return [s * r * lean - c * t, y, c * r * lean + s * t]; };
+    for (const s of seg) { const y1 = y0 + H * s.n / N, C = isF ? hex('#ff6a00') : PRGB[map.m[s.k]], m = Math.max(1, Math.ceil((y1 - y0) / .16)), dy = (y1 - y0) / m;
+      for (let q = 0; q < m; q++) { const a0 = y0 + dy * q, a1 = a0 + dy, r0 = 1.28, r1 = 1.5; quad(P(r0, -th, a0), P(r0, th, a0), P(r0, th, a1), P(r0, -th, a1), C, 1, A); quad(P(r0, th, a0), P(r1, th, a0), P(r1, th, a1), P(r0, th, a1), C, .72, A); quad(P(r0, -th, a0), P(r1, -th, a0), P(r1, -th, a1), P(r0, -th, a1), C, .72, A); quad(P(r1, -th, a0), P(r1, th, a0), P(r1, th, a1), P(r1, -th, a1), C, .85, A); if (q === m - 1) quad(P(r0, -th, a1), P(r0, th, a1), P(r1, th, a1), P(r1, -th, a1), C, .9, A); }
+      y0 = y1; }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('col', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('an', new THREE.Float32BufferAttribute(an, 2)); ribs = new THREE.Mesh(g, ribMat); ribs.frustumCulled = false; drum.add(ribs);
+}
+// 鏡頭塔（轉手機＝轉鏡頭）與落在桌面的光
+{ const t = new THREE.Mesh(new THREE.CylinderGeometry(.15, .15, .2, 32, 1), flat('#ff6a00')); t.position.y = 1.72; const n = new THREE.Mesh(new THREE.CylinderGeometry(.09, .11, .2, 32), flat('#191919')); n.rotation.x = Math.PI / 2; n.position.set(0, 1.74, -.2); optics.add(t, n); }
+const beam = new THREE.Mesh(new THREE.CylinderGeometry(.1, 1, 1.6, 64, 1, true), new THREE.MeshBasicMaterial({ color: '#ffe9c9', transparent: true, opacity: .045, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })); beam.position.y = .82; optics.add(beam);
+
+// =============== 每一格 ===============
+const S = {}; const aC = mk(96), aG = aC.getContext('2d', { willReadFrequently: true }); let prevC = null, map = null, foc = { u: .5, v: .5 }, lastA = 0, lastT = 0, primed = false;
+function compose(Q, f, m) { if (style === 'dot') setDots(Q, f); else setPieces(style === 'geo' ? piecesGeo(Q, m, f) : piecesCon(Q, m, f)); paper.visible = style !== 'dot'; dots.visible = style === 'dot'; }
+function analyseLive() {
+  aG.globalAlpha = primed ? .45 : 1; frameTo(aG, 96); aG.globalAlpha = 1; primed = true;      // 前後格混合，桌面才不會一直閃
+  const Q = quantise(aC, 96, prevC, prevC ? 2 : 8); prevC = Q.C; map = toPrint(Q, map); const p = focusPoint(aC); foc = { u: foc.u + (p.u - foc.u) * .5, v: foc.v + (p.v - foc.v) * .5 };
+  if (style === 'con') { frameTo(texC.getContext('2d'), 512); tex.needsUpdate = true; } compose(Q, foc, map);
+}
+function size() { const w = innerWidth, h = innerHeight; R.setPixelRatio(Math.min(devicePixelRatio, 2)); R.setSize(w, h, false); cam.aspect = w / h; $('bg').width = Math.round(360 * Math.min(1, w / h) * 1.2); $('bg').height = Math.round($('bg').width * h / w); }
+addEventListener('resize', size);
+function aim(el, asp) { const e = clamp(44 - el * .45, 24, 78) * deg, d = asp < 1 ? 4.0 / Math.max(asp, .45) * .62 + 1.5 : 4.7; cam.fov = 46; cam.position.set(0, Math.sin(e) * d + .1, Math.cos(e) * d); cam.lookAt(0, asp < 1 ? .32 : .2, 0); cam.updateProjectionMatrix(); }
+const on = id => $(id).classList.contains('on');
+function loop(t) {
+  requestAnimationFrame(loop); const dt = Math.min(.1, (t - lastT) / 1000); lastT = t;
+  if (on('s1')) frameTo($('view').getContext('2d'), 720);
+  if (!on('s3')) return;
+  frameBg($('bg')); if (t - lastA > (style === 'dot' ? 120 : 260)) { lastA = t; analyseLive(); }
+  const L = look(), off = S.d1 ? angle(L, S.d1.look) : 90, want = !GUIDE || L.none ? 1 : IRIS_MIN + (1 - IRIS_MIN) * sstep(CLOSE, OPEN, off);
+  U.iris.value += (want - U.iris.value) * Math.min(1, dt * 6); U.grow.value = Math.min(1, U.grow.value + dt / 1.8);
+  const d = wrap(L.az - S.d1.look.az) * deg; drum.rotation.y = d; U.view.value = d + Math.PI; beam.scale.set(U.iris.value, 1, U.iris.value);
+  if (style === 'dot') stepDots(Math.min(1, dt * 7));
+  aim(L.el, cam.aspect); R.render(scene, cam);
+  $('hint').textContent = L.none ? '這台裝置沒有方向感測，光圈保持全開' : !GUIDE ? '看著桌面，找到想拍的就按快門' : want < .55 ? '光圈縮小了：這是你剛剛看過的方向，轉開看看' : want < .95 ? '再轉過去一點' : '光圈全開，找到想拍的就按快門';
+}
+requestAnimationFrame(loop);
+
+// =============== 流程 ===============
+const show = id => { for (const s of document.querySelectorAll('section')) s.classList.toggle('on', s.id === id); scrollTo(0, 0); };
+function begin() { show('s1'); $('s1tip').textContent = SRC.im ? '拖曳畫面＝轉頭' : ''; }
+$('bStart').onclick = async () => { $('msg').textContent = ''; try { await openCam(); SRC.im = null; begin(); } catch (e) { $('msg').textContent = '打不開相機（' + (e.name || e.message) + '）。請確認已允許相機權限，或按「用照片試」。'; } };
+$('bFile').onclick = () => $('file').click();
+$('file').onchange = () => { const f = $('file').files[0]; if (!f) return; const im = new Image(); im.onload = () => { SRC.im = im; SRC.x = SRC.y = .5; begin(); }; im.onerror = () => $('msg').textContent = '這張照片讀不進來，請換 JPG 或 PNG。'; im.src = URL.createObjectURL(f); };
+function capture() { const c = mk(1440); if (!frameTo(c.getContext('2d'), 1440)) return null; return { c, look: look(), compass: SRC.im ? null : compass, f: focusPoint(c), tag: null, t: new Date().toISOString() }; }
+const small = (c, N) => { const s = mk(N), g = s.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, N, N); return s; };
+function drawFocus(cv, d) { const g = cv.getContext('2d'), s = cv.width; g.drawImage(d.c, 0, 0, s, s); for (const [w, c] of [[12, '#000'], [6, '#ff6a00']]) { g.lineWidth = w; g.strokeStyle = c; g.beginPath(); g.arc(d.f.u * s, d.f.v * s, s * .12, 0, 7); g.stroke(); } }
+let cur = null;
+function ask(d, which) {
+  cur = d; show('s2'); $('tagQ').textContent = which === 1 ? '你的第一眼在看什麼？' : '這一次，你在看什麼？'; $('bNext').textContent = which === 1 ? '把它變成暗箱' : '看結果'; $('bNext').disabled = true; drawFocus($('focusV'), d);
+  $('tags').innerHTML = ''; for (const t of TAGS) { const b = document.createElement('button'); b.textContent = t; b.onclick = () => { d.tag = t; for (const x of $('tags').children) x.classList.toggle('on', x === b); $('bNext').disabled = false; }; $('tags').append(b); }
+  $('bNext').onclick = which === 1 ? enter : finish;
+}
+$('focusV').onclick = e => { const r = $('focusV').getBoundingClientRect(); cur.f = { u: clamp((e.clientX - r.left) / r.width, 0, 1), v: clamp((e.clientY - r.top) / r.height, 0, 1), byUser: true }; drawFocus($('focusV'), cur); };
+$('shot1').onclick = () => { const d = capture(); if (d) ask(S.d1 = d, 1); };
+function enter() {
+  const Q = quantise(small(S.d1.c, 144), 144, null, 10), m = toPrint(Q); S.d1.Q = Q; S.d1.map = m; buildDrum(Q, m, S.d1.f);
+  prevC = null; map = null; primed = false; U.grow.value = 0; U.iris.value = GUIDE ? IRIS_MIN : 1; lastA = 0; show('s3'); size();
+}
+const STY = { geo: '幾何', con: '構成', dot: '粒子' };
+for (const k in STY) { const b = document.createElement('button'); b.textContent = STY[k]; b.classList.toggle('on', k === style); b.onclick = () => { style = k; lastA = 0; for (const x of $('styles').children) x.classList.toggle('on', x === b); }; $('styles').append(b); }
+if (QS.get('style')) $('styles').style.display = 'none';
+$('shot2').onclick = () => { const d = capture(); if (d) { S.d2 = d; ask(d, 2); } };
+
+function collage() {                                // 加工後的 data2：同一組紙片，從正上方拍成一張平面
+  const d = S.d2, Q = quantise(small(d.c, 176), 176, null, 12), m = toPrint(Q); d.Q = Q; texC.getContext('2d').drawImage(d.c, 0, 0, 512, 512); tex.needsUpdate = true; compose(Q, d.f, m); U.iris.value = 1; if (style === 'dot') stepDots(1);
+  drum.visible = optics.visible = leg.visible = false; const o = new THREE.OrthographicCamera(-1.03, 1.03, 1.03, -1.03, .1, 10); o.position.y = 5; o.up.set(0, 0, -1); o.lookAt(0, 0, 0);
+  R.setPixelRatio(1); R.setSize(1400, 1400, false); R.render(scene, o); drum.visible = optics.visible = leg.visible = true;
+  const c = mk(1500, 1875), g = c.getContext('2d'); g.fillStyle = PRINT.paper; g.fillRect(0, 0, 1500, 1875); g.drawImage(R.domElement, 50, 60);
+  let x = 75; Q.share.map((s, k) => [s, Q.rgb[k]]).sort((a, b) => b[0] - a[0]).forEach(([s, q]) => { const w = 1350 * s; g.fillStyle = `rgb(${q})`; g.fillRect(x, 1555, w + 1, 120); x += w; });      // 照片真正的顏色與比例
+  g.fillStyle = PRINT.black; g.font = '800 44px system-ui,"PingFang TC","Noto Sans TC",sans-serif'; g.fillText('CAPTURE LIGHT', 75, 1765); g.textAlign = 'right'; g.font = '34px system-ui,"PingFang TC","Noto Sans TC",sans-serif'; const D = new Date(d.t), p = n => String(n).padStart(2, '0');
+  g.fillText(`${S.d1.tag} → ${d.tag}`, 1425, 1765); g.fillText(`${D.getFullYear()}.${p(D.getMonth() + 1)}.${p(D.getDate())} ${p(D.getHours())}:${p(D.getMinutes())}`, 1425, 1815); return c;
+}
+function portrait() {                               // 暗箱的透視圖
+  U.grow.value = 1; const d = wrap(S.d2.look.az - S.d1.look.az) * deg; drum.rotation.y = d; U.view.value = d + Math.PI; beam.scale.set(1, 1, 1);
+  R.setSize(1500, 1500, false); cam.aspect = 1; const e = 36 * deg; cam.position.set(1.5, Math.sin(e) * 5.6, Math.cos(e) * 5.5); cam.fov = 42; cam.lookAt(.02, .22, 0); cam.updateProjectionMatrix(); R.render(scene, cam);
+  const c = mk(1500), g = c.getContext('2d'); g.fillStyle = '#d9d3c6'; g.fillRect(0, 0, 1500, 1500); g.drawImage(R.domElement, 0, 0); return c;
+}
+const KEY = 'cl_table_records', load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } }; let recs = load(), out = {};
+function finish() {
+  const a = S.d1, b = S.d2, turn = a.look.none || b.look.none ? null : Math.round(angle(a.look, b.look)); out = { data1: a.c, data2: b.c, collage: collage(), obscura: portrait() };
+  drawFocus($('r1'), a); drawFocus($('r2'), b); $('c1').textContent = '第一眼：' + a.tag; $('c2').textContent = '第二眼：' + b.tag; $('r3').src = out.collage.toDataURL('image/jpeg', .9); $('r4').src = out.obscura.toDataURL('image/jpeg', .9);
+  $('delta').textContent = (a.tag === b.tag ? `兩次都在看${a.tag}` : `從${a.tag}換成${b.tag}`) + (turn == null ? '' : `，視線轉了 ${turn}°`);
+  const side = d => ({ tag: d.tag, focus: [+d.f.u.toFixed(3), +d.f.v.toFixed(3)], focusByUser: !!d.f.byUser, az: +d.look.az.toFixed(1), el: +d.look.el.toFixed(1), compass: d.compass == null ? null : Math.round(d.compass), colors: d.Q.rgb.map((c, k) => ({ rgb: c, share: +d.Q.share[k].toFixed(3) })), t: d.t });
+  recs.push({ point: POINT, guide: GUIDE, style, source: SRC.im ? 'photo' : 'camera', turn, data1: side(a), data2: side(b) }); try { localStorage.setItem(KEY, JSON.stringify(recs)); } catch (e) {}
+  tally(); show('s5');
+}
+function tally() { const n = recs.length, cnt = (w, t) => recs.filter(r => r[w].tag === t).length, mx = Math.max(1, ...TAGS.flatMap(t => [cnt('data1', t), cnt('data2', t)])); $('allT').textContent = `這支手機累積的 ${n} 次觀看`;
+  $('bars').innerHTML = '<span></span><span>第一眼</span><span>第二眼</span>' + TAGS.map(t => `<span>${t}</span><i style="width:${cnt('data1', t) / mx * 100}%"></i><i class="b" style="width:${cnt('data2', t) / mx * 100}%"></i>`).join(''); }
+async function save(blob, name) { const f = new File([blob], name, { type: blob.type }); if (navigator.canShare && navigator.canShare({ files: [f] }) && matchMedia('(pointer:coarse)').matches) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } } const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+for (const b of document.querySelectorAll('[data-s]')) b.onclick = () => out[b.dataset.s].toBlob(x => save(x, `capture-light-${b.dataset.s}.jpg`), 'image/jpeg', .93);
+$('bJson').onclick = () => save(new Blob([JSON.stringify(recs, null, 1)], { type: 'application/json' }), 'capture-light-records.json');
+$('bAgain').onclick = () => { S.d1 = S.d2 = null; begin(); };
+window.__t = { SRC, S, U, setStyle: k => { style = k; lastA = 0; }, recs: () => recs };
+</script>
+</body>
+</html>
