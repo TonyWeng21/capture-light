@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><title>姿態測試</title>
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}:root{--red:#e5241d}
+html,body{height:100%;overflow:hidden;background:#0b0b0b;color:#f4f2ec;font:16px/1.55 -apple-system,"PingFang TC","Noto Sans CJK TC",sans-serif;user-select:none;-webkit-user-select:none}
+#v,#c{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+button{font:inherit;color:inherit;border:0;cursor:pointer;min-height:48px;padding:0 16px;background:#000a;outline-offset:3px}button:focus-visible{outline:2px solid #fff}.go{background:var(--red);font-weight:700;width:100%;font-size:18px;min-height:54px}
+#card{position:fixed;inset:0;background:#0b0b0bf2;padding:calc(env(safe-area-inset-top) + 36px) 24px 32px;display:flex;flex-direction:column;justify-content:center;gap:18px}#card h1{font-size:28px;line-height:1.3}#card p{color:#d5d1c8;max-width:34em}
+#top{position:fixed;left:18px;right:18px;top:calc(env(safe-area-inset-top) + 16px);text-shadow:0 0 8px #000,0 0 3px #000;pointer-events:none}#st{font-size:44px;font-weight:800;line-height:1.1}#sub{font-size:15px;font-variant-numeric:tabular-nums}
+#bot{position:fixed;left:0;right:0;bottom:0;padding:26px 16px calc(env(safe-area-inset-bottom) + 14px);background:linear-gradient(#0000,#000d 35%);display:none}
+.r{display:flex;gap:8px;margin-top:8px}.r button{flex:1;border:1px solid #fff4}#res{font-size:14px;min-height:22px}#sim{display:none;width:100%;height:36px;accent-color:var(--red)}
+</style></head><body>
+<video id="v" playsinline muted></video><canvas id="c"></canvas>
+<div id="top"><div id="st"></div><div id="sub"></div></div>
+<div id="bot"><input id="sim" type="range" min="-90" max="15" value="0" aria-label="模擬高度"><div id="res">做好姿勢、停一下，再按你真正的姿勢：</div><div class="r" id="truth"><button data-t="站">我在站</button><button data-t="坐">我在坐</button><button data-t="蹲">我在蹲</button></div><div class="r"><button id="zero">回到站（歸零）</button><button id="out">匯出結果</button></div></div>
+<div id="card"><h1 id="h">手機讀得出你的姿勢嗎？</h1><p id="p">像平常拍照一樣把手機舉在眼前。手機會感覺自己往下或往上移動了多少。</p><button class="go" id="go">開始</button><button id="desk">用滑桿試（電腦）</button></div>
+<script>
+const $=i=>document.getElementById(i),cl=(v,a,b)=>Math.max(a,Math.min(b,v)),KEY='cl_posture_test';
+/* ===== 高度：把垂直加速度積分兩次，每次停下來就把速度歸零 ===== */
+const P={h:0,live:0,sign:1,D:.6,buf:[],moving:false,t0:0,ev:[]};
+function onM(e){const a=e.acceleration,g=e.accelerationIncludingGravity,r=e.rotationRate||{};if(!a||a.x==null||!g)return;const u=[g.x-a.x,g.y-a.y,g.z-a.z],L=Math.hypot(...u)||1;feed((e.timeStamp||performance.now())/1000,(a.x*u[0]+a.y*u[1]+a.z*u[2])/L,Math.hypot(r.alpha||0,r.beta||0,r.gamma||0));}
+function integ(b,fix){let v=0,z=0;const T=b[b.length-1][0]-b[0][0];const pts=[[0,0]];for(let i=1;i<b.length;i++){const dt=Math.min(.05,b[i][0]-b[i-1][0]);const n=v+(b[i][1]+b[i-1][1])/2*dt;z+=(v+n)/2*dt;v=n;}return fix?z-v*T/2:z;}      /* 結束時速度一定是 0，多出來的就是感測器的誤差 */
+function feed(t,a,w){P.buf.push([t,a,w]);const B=P.buf,k=B.findIndex(q=>q[0]>t-.4),W=B.slice(k);if(W.length<8)return;const m=W.reduce((s,q)=>s+q[1],0)/W.length,sd=Math.sqrt(W.reduce((s,q)=>s+(q[1]-m)**2,0)/W.length),rot=W.reduce((s,q)=>s+q[2],0)/W.length,still=sd<.22&&Math.abs(m)<.35&&rot<40&&t-W[0][0]>.3;
+  if(still){if(P.moving){const M=B.filter(q=>q[0]<=t-.15),T=M[M.length-1][0]-M[0][0];let d=null;
+      if(T<4.5)d=integ(M,true)*P.sign;const walk=steps(M);
+      if(walk)P.h=0;                                   /* 走路的時候一定是站著 → 拿來消掉累積誤差 */
+      else if(d!=null&&Math.abs(d)>.12){P.h=cl(P.h+d,-1.3,.25);if(P.h>-.16)P.h=0;P.ev.push({t:+t.toFixed(1),d:+d.toFixed(2),T:+T.toFixed(1)});onMove(d,T);}
+      P.moving=false;}
+    P.live=P.h;P.buf=B.filter(q=>q[0]>t-.4);}
+  else{P.moving=true;const T=t-B[0][0];if(T<4.5)P.live=cl(P.h+integ(B,false)*P.sign,-1.3,.3);else if(steps(B))P.live=P.h=0;if(T>9)P.buf=B.filter(q=>q[0]>t-6);}}
+function steps(B){const T=B[B.length-1][0]-B[0][0];if(T<2.2)return false;let s=0,n=0,hi=false;for(const q of B){s+=(q[1]-s)*.25;if(!hi&&s>.7){hi=true;n++;}else if(hi&&s<-.3)hi=false;}const f=n/T;return n>=4&&f>1&&f<3.2;}
+const state=h=>h>-.36*P.D?'站':h>-.8*P.D?'坐':'蹲';
+/* ===== 校正：請他先蹲一次，學會他自己的身體 ===== */
+let step=0,onMove=()=>{};
+function calib(){step=1;$('bot').style.display='none';say('先站好，停一下，再蹲下來','手機舉著就好，蹲到底後停住');onMove=d=>{if(step===1&&Math.abs(d)>.2){P.sign*=d<0?1:-1;const D=Math.abs(d);P.D=cl(D,.35,1);P.h=-D;P.live=P.h;step=2;say('好，站起來',`你蹲下時手機降了 ${Math.round(D*100)} cm`);}else if(step===2&&d>.15){step=3;P.h=P.live=0;ready();}};}
+function say(a,b){$('st').textContent=a;$('st').style.fontSize='28px';$('sub').textContent=b||'';}
+function ready(){$('st').style.fontSize='';$('bot').style.display='block';step=3;}
+/* ===== 牆：站著只露一條縫，身體降低才打開 ===== */
+const cv=$('c'),g=cv.getContext('2d');let W,H,open=0;function size(){const d=Math.min(2,devicePixelRatio);W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);}addEventListener('resize',size);size();
+function draw(t){requestAnimationFrame(draw);const h=P.live,k=cl(-h/P.D,0,1.1);open+=(k-open)*.12;g.clearRect(0,0,W,H);const n=11,s=W/n,cy=H*(.62-.12*open),ry=H*(.02+.3*open),rx=W*(.3+.26*open);
+  for(let j=0;j*s<H+s;j++)for(let i=0;i<n;i++){const x=(i+.5)*s,y=(j+.5)*s,d=Math.hypot((x-W/2)/rx,(y-cy)/ry),o=cl((d-1)*3+.1*Math.sin(t/500+i*.8+j*.6),0,1);if(o<=.02)continue;const q=s*.94*(.45+.55*o),b=34+30*Math.sin(t/900+i*.7+j)*.5+26*(1-j*s/H);g.globalAlpha=Math.min(1,o*1.6);g.fillStyle=`rgb(${b*.5|0},${b*.52|0},${b*.56|0})`;g.fillRect(x-q/2+3,y-q/2+4,q,q);g.fillStyle=`rgb(${b|0},${b*1.03|0},${b*1.1|0})`;g.fillRect(x-q/2,y-q/2,q-3,q-3);if(o<.75){g.strokeStyle='#e5241d';g.lineWidth=1.5;g.strokeRect(x-q/2,y-q/2,q-3,q-3);}}
+  g.globalAlpha=1;if(step===3){$('st').textContent=state(h);$('sub').textContent=`手機比站著時 ${h>-.02?'一樣高':'低 '+Math.round(-h*100)+' cm'}${P.moving?'・移動中':''}`;}}
+requestAnimationFrame(draw);
+/* ===== 記錄對錯 ===== */
+let log=[];try{log=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+function tally(){if(!log.length)return;const L=log.slice(),ok=L.filter(q=>q.truth===q.read).length;$('res').textContent=`共 ${L.length} 次，對 ${ok} 次。`+['站','坐','蹲'].map(k=>{const a=L.filter(q=>q.truth===k);return a.length?`${k} ${a.filter(q=>q.read===k).length}/${a.length}`:''}).filter(Boolean).join('　');}
+$('truth').onclick=e=>{const b=e.target.closest('button');if(!b)return;log.push({truth:b.dataset.t,read:state(P.live),drop:Math.round(-P.live*100),crouch:Math.round(P.D*100),t:new Date().toISOString()});try{localStorage.setItem(KEY,JSON.stringify(log))}catch(e){}tally();};
+$('zero').onclick=()=>{P.h=P.live=0;P.buf=[];P.moving=false;$('sim').value=0;};
+$('out').onclick=async()=>{const f=new File([JSON.stringify({log,moves:P.ev,ua:navigator.userAgent})],'posture-test.json',{type:'application/json'});if(navigator.canShare&&navigator.canShare({files:[f]})&&matchMedia('(pointer:coarse)').matches){try{await navigator.share({files:[f]})}catch(e){}return;}const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();};
+$('go').onclick=async()=>{let no='';try{if(window.DeviceMotionEvent&&DeviceMotionEvent.requestPermission&&await DeviceMotionEvent.requestPermission()!=='granted')no='你沒有允許「動作與方向」，手機就感覺不到高度。請重新整理再按一次允許。';}catch(e){no='讀不到動作感測器，請用 https 網址開啟。';}
+  if(no){$('p').textContent=no;return;}try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});$('v').srcObject=s;await $('v').play();}catch(e){}
+  $('card').style.display='none';addEventListener('devicemotion',onM);calib();setTimeout(()=>{if(step===1&&!P.buf.length)say('這台裝置沒有動作感測器','請用手機開啟');},2500);};
+$('desk').onclick=()=>{$('card').style.display='none';$('sim').style.display='block';$('sim').oninput=()=>P.live=P.h=$('sim').value/100;$('v').style.background='linear-gradient(#8fb3cf,#dfe6e4 45%,#48636f 46%,#1d2f38)';ready();};
+tally();window.__p={P,feed,state,get step(){return step}};
+</script></body></html>
